@@ -108,9 +108,13 @@ const TOOL_TEXT_OUTPUT = {
 function sameDirectory(a, b) {
   if (!a || !b) return false
   try {
-    return fs.realpathSync(a) === fs.realpathSync(b)
+    const left = fs.realpathSync.native(a)
+    const right = fs.realpathSync.native(b)
+    return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
   } catch {
-    return path.resolve(String(a)) === path.resolve(String(b))
+    const left = path.resolve(String(a))
+    const right = path.resolve(String(b))
+    return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
   }
 }
 
@@ -2470,8 +2474,11 @@ export class CtfController {
       source: challenge.source ?? 'manual',
       platformId: challenge.platformId ?? null,
       points: challenge.points ?? null,
+      tags: Array.isArray(challenge.tags) ? challenge.tags : [],
+      archived: Boolean(challenge.archived),
       solverSessionId: challenge.solverSessionId ?? null,
       solverRunning: this.agentRunning(challenge.solverSessionId),
+      solverStartedAt: challenge.solverStartedAt ?? null,
       candidateFlag: challenge.candidateFlag ?? null,
       candidateEvidence: challenge.candidateEvidence ?? null,
       candidateAt: challenge.candidateAt ?? null,
@@ -3299,12 +3306,12 @@ export class CtfController {
     return undefined
   }
 
-  followup(agent, text) {
+  followup(agent, text, sourceKind = 'agent') {
     agent.followup({
       id: crypto.randomUUID(),
       role: 'user',
       content: [{ type: 'text', text }],
-      source: { kind: 'user' },
+      source: { kind: sourceKind },
     })
   }
 
@@ -3321,11 +3328,11 @@ export class CtfController {
     })()
   }
 
-  async wakeSession(sessionId, text) {
+  async wakeSession(sessionId, text, sourceKind = 'agent') {
     const agent = await this.resolveAgent(sessionId)
     if (!agent) throw new Error('找不到对应的解题会话')
     await this.syncAgentModelBeforeWake(agent, sessionId)
-    this.followup(agent, text)
+    this.followup(agent, text, sourceKind)
     return agent
   }
 
@@ -3584,6 +3591,7 @@ export class CtfController {
         preferredSkills: Array.isArray(payload?.preferredSkills) ? payload.preferredSkills : undefined,
         preferredCompute: payload?.preferredCompute,
         customNotes: payload?.customNotes,
+        tags: payload?.tags,
         startImmediately: payload?.startImmediately,
         source: payload?.source ?? 'manual',
         platformId: payload?.platformId ?? null,
@@ -3685,6 +3693,7 @@ export class CtfController {
     preferredSkills = undefined,
     preferredCompute = undefined,
     customNotes = '',
+    tags = [],
     startImmediately = undefined,
   }) {
     const title = String(titleInput ?? '').replace(/\s+/g, ' ').trim()
@@ -3755,6 +3764,11 @@ export class CtfController {
       priority: 'normal',
       excludeFromAuto: false,
       customNotes: String(customNotes ?? '').trim().slice(0, 2000),
+      tags: (Array.isArray(tags) ? tags : String(tags ?? '').split(/[,，]/))
+        .map(tag => String(tag ?? '').trim().slice(0, 24))
+        .filter(Boolean)
+        .filter((tag, index, list) => list.indexOf(tag) === index)
+        .slice(0, 12),
       container: { status: 'idle', endpoint: '', startedAt: null, expiresAt: null, message: '' },
       flagFormatCheck: null,
       status: shouldAutoStart ? 'creating' : 'staged',
@@ -3961,6 +3975,27 @@ export class CtfController {
     }
     if (patch.priority !== undefined && ['high', 'normal', 'low'].includes(patch.priority)) {
       ch.priority = patch.priority
+    }
+    if (patch.points !== undefined) {
+      const rawPoints = patch.points
+      const nextPoints = rawPoints === null || rawPoints === '' ? null : Number(rawPoints)
+      if (nextPoints !== null && (!Number.isFinite(nextPoints) || nextPoints < 0)) {
+        throw new Error('题目分值必须是非负数字')
+      }
+      ch.points = nextPoints === null ? null : Math.round(nextPoints * 100) / 100
+    }
+    if (patch.tags !== undefined) {
+      const nextTags = (Array.isArray(patch.tags) ? patch.tags : String(patch.tags ?? '').split(/[,，]/))
+        .map(tag => String(tag ?? '').trim().slice(0, 24))
+        .filter(Boolean)
+        .filter((tag, index, list) => list.indexOf(tag) === index)
+        .slice(0, 12)
+      ch.tags = nextTags
+      changes.push('已更新标签')
+    }
+    if (patch.archived !== undefined) {
+      ch.archived = Boolean(patch.archived)
+      changes.push(ch.archived ? '已归档' : '已取消归档')
     }
     if (patch.customNotes !== undefined) {
       const nextNotes = String(patch.customNotes ?? '').trim().slice(0, 2000)
@@ -4171,6 +4206,26 @@ export class CtfController {
     this.saveState()
     this.emitEvent('state_changed', { reason: 'challenge_stopped', challengeId: ch.id, updatedAt: ch.updatedAt })
     this.pumpSolverQueue()
+    return this.uiState()
+  }
+
+  /**
+   * User sent a follow-up message to an existing solver session (not a new start prompt).
+   * Mark the challenge active without injecting the generic "continue solving" prompt.
+   */
+  markSolverActive(challengeId) {
+    this.assertInitialized()
+    const ch = this.state?.challenges?.[String(challengeId ?? '').trim()]
+    if (!ch) throw new Error('题目不存在')
+    if (ch.status === 'solved' || ch.status === 'candidate') return this.uiState()
+    ch.status = 'solving'
+    ch.error = null
+    ch.modelError = null
+    ch.awaitingAttention = false
+    ch.updatedAt = nowIso()
+    if (!ch.solverStartedAt) ch.solverStartedAt = nowIso()
+    this.saveState()
+    this.emitEvent('state_changed', { reason: 'user_message', challengeId: ch.id, updatedAt: ch.updatedAt })
     return this.uiState()
   }
 
@@ -7067,7 +7122,7 @@ export class CtfController {
       '',
       '请结合你此前的本地分析继续；若已经解出可调用 ctf_report_flag 上报候选 flag；若仍缺信息，请在回复中说明。',
     ].join('\n')
-    await this.wakeSession(challenge.solverSessionId, message)
+    await this.wakeSession(challenge.solverSessionId, message, source === 'agent0' ? 'agent' : 'user')
     return this.uiState()
   }
 

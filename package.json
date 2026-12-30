@@ -1,7 +1,7 @@
 {
   "name": "vanguard-ctf-standalone",
   "productName": "Vanguard CTF",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",
@@ -9,15 +9,37 @@
   "scripts": {
     "start": "node host/main.mjs",
     "desktop": "electron .",
+    "dev:web": "vite --config vite.config.ts",
+    "build:web": "vite build --config vite.config.ts",
+    "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
+    "build": "npm run build:web",
     "test:mcp": "node host/mock/mcp-skill-test.mjs",
-    "test:ui": "node host/mock/ui-smoke.mjs"
+    "test:workspaces": "node host/mock/workspace-api-test.mjs",
+    "test:migration": "node host/mock/workspace-migration-test.mjs",
+    "test:ui:v2": "node host/mock/ui-v2-test.mjs",
+    "test:ui:controls": "node host/mock/ui-v2-controls-test.mjs",
+    "test:ui:nomodel": "node host/mock/ui-v2-nomodel-test.mjs",
+    "test:electron:v2": "node host/mock/electron-v2-smoke.mjs",
+    "test:llm:real": "node host/mock/real-llm-smoke.mjs",
+    "test:ui": "node host/mock/ui-v2-test.mjs",
+    "test:ui:legacy": "node host/mock/ui-smoke.mjs http://127.0.0.1:17336/legacy"
   },
   "dependencies": {
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.97.0",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.4.0",
     "electron": "*",
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }

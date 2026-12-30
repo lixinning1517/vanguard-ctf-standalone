@@ -4,6 +4,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { appHome, ensureConfig, bundledPython, saveConfig } from './config.mjs'
 import { createHostContext } from './context.mjs'
+import { createAppApi } from './app-api.mjs'
+import { redactSensitiveText, redactValue } from './redact.mjs'
 
 /**
  * Start the standalone vanguard host (HTTP + API + agent runtime + MCP).
@@ -12,6 +14,8 @@ import { createHostContext } from './context.mjs'
 export async function startHost(options = {}) {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const forkRoot = path.resolve(here, '..')
+  let appVersion = ''
+  try { appVersion = JSON.parse(fs.readFileSync(path.join(forkRoot, 'package.json'), 'utf8')).version || '' } catch { /* ignore */ }
   // Prefer the bundled Python runtime (portable build) over any system Python.
   const bundled = bundledPython(forkRoot)
   if (bundled) {
@@ -65,18 +69,12 @@ export async function startHost(options = {}) {
   const plugin = await import(pathToFileURL(pluginEntry).href)
   plugin.apply(context)
 
-  // Rebuild in-memory workspaces after a host restart. The controller persists workspace ids
-  // inside state.json, while the host's workspace registry starts empty on each launch.
+  // Restore the last opened product workspace (migrating the legacy single-root pointer on first run).
+  const appApi = createAppApi({ context, home, json, readBody })
   try {
-    const controller = context.controller
-    if (controller && typeof controller.initialized === 'function' && controller.initialized()) {
-      const restored = await controller.ensureWorkspaces()
-      controller.state.workspaceIds = { ...(controller.state.workspaceIds ?? {}), ...restored }
-      controller.saveState()
-      context.root = controller.root
-    }
+    await appApi.bootActiveWorkspace()
   } catch (error) {
-    console.error('[host] restore workspaces failed:', error?.message ?? error)
+    console.error('[host] restore active workspace failed:', error?.message ?? error)
   }
 
   try {
@@ -119,7 +117,18 @@ export async function startHost(options = {}) {
     ['/ui/client.js', path.join(forkRoot, 'dsh-ctf', 'client.js')],
     ['/ui/standalone.js', path.join(here, 'ui', 'standalone.js')],
   ])
-  const uiTypes = { '.js': 'text/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8' }
+  const uiTypes = {
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.map': 'application/json; charset=utf-8',
+  }
   function serveFile(res, file) {
     let body
     try { body = fs.readFileSync(file) } catch { json(res, 404, { ok: false, error: 'Not found' }); return }
@@ -270,6 +279,47 @@ export async function startHost(options = {}) {
     }
   }
 
+  // ------------------------------------------------------------- host SSE
+  // One shared event stream for the new UI: coarse "state changed" notifications and incremental
+  // session timeline events. The frontend only fetches the overview for state notifications.
+  const sseClients = new Set()
+  function writeSse(res, event, data) {
+    if (res.writableEnded || res.destroyed) return
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    } catch { /* broken pipe; close handler cleans up */ }
+  }
+  function broadcastSse(event, data) {
+    for (const client of [...sseClients]) writeSse(client.res, event, data)
+  }
+  function activeAppWorkspaceId() {
+    try { return context.appWorkspaces?.activeId?.() || null } catch { return null }
+  }
+  const unsubscribeStateSse = context.controller?.subscribeEvents?.((evt) => {
+    if (!evt) return
+    const payload = evt.payload && typeof evt.payload === 'object' ? evt.payload : {}
+    broadcastSse('state', redactValue({
+      eventType: evt.type || 'state_changed',
+      ...payload,
+      rev: context.controller.getLiveStateVersion?.(),
+      activeWorkspaceId: activeAppWorkspaceId(),
+      at: new Date().toISOString(),
+    }))
+  }) || (() => {})
+  const unsubscribeSessionSse = context.on('session/event', (session, event) => {
+    if (!event) return
+    const agent = session?.id ? context.agents.get(session.id) : null
+    let appWorkspaceId = null
+    try { appWorkspaceId = agent ? context.resolveAppWorkspaceId(agent) : null } catch { appWorkspaceId = agent?.appWorkspaceId || null }
+    broadcastSse('session', {
+      sessionId: session?.id || '',
+      challengeId: context.controller?.roleFor?.(session?.id)?.challengeId || null,
+      appWorkspaceId,
+      event: redactValue(event),
+      at: new Date().toISOString(),
+    })
+  })
+
   // --------------------------------------------------------- PolarCTF container pump
   // PolarCTF dynamic_docker challenges use the CTFd-Whale plugin. When a solver asks for a
   // remote environment (status waiting_remote), start its container and hand back the URL.
@@ -373,8 +423,58 @@ export async function startHost(options = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1')
+      if (req.method === 'GET' && url.pathname === '/host/events') {
+        if (sseClients.size >= 32) {
+          const oldest = sseClients.values().next().value
+          try { oldest?.res?.end() } catch { /* ignore */ }
+        }
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        res.write(`retry: 2000\n\n`)
+        writeSse(res, 'ready', {
+          ok: true,
+          rev: context.controller?.getLiveStateVersion?.() || null,
+          activeId: activeAppWorkspaceId(),
+          at: new Date().toISOString(),
+        })
+        const client = { res }
+        sseClients.add(client)
+        const keepAlive = setInterval(() => {
+          if (res.writableEnded || res.destroyed) return
+          try { res.write(': ping\n\n') } catch { /* ignore */ }
+        }, 20000)
+        keepAlive.unref?.()
+        const cleanup = () => {
+          clearInterval(keepAlive)
+          sseClients.delete(client)
+        }
+        res.on?.('close', cleanup)
+        res.on?.('error', cleanup)
+        return
+      }
+      if (await appApi.handle(req, res, url)) return
       if (req.method === 'GET' && url.pathname === '/') {
+        const appIndex = path.join(here, 'ui', 'app', 'index.html')
+        serveFile(res, fs.existsSync(appIndex) ? appIndex : path.join(here, 'ui', 'index.html'))
+        return
+      }
+      if (req.method === 'GET' && (url.pathname === '/legacy' || url.pathname === '/legacy/')) {
         serveFile(res, path.join(here, 'ui', 'index.html'))
+        return
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/ui/app/')) {
+        const appDir = path.join(here, 'ui', 'app')
+        const rel = decodeURIComponent(url.pathname.slice('/ui/app/'.length))
+        const target = path.resolve(appDir, rel)
+        if (target !== appDir && !target.startsWith(appDir + path.sep)) {
+          json(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        serveFile(res, target)
         return
       }
       if (req.method === 'GET' && uiFiles.has(url.pathname)) {
@@ -385,6 +485,7 @@ export async function startHost(options = {}) {
         json(res, 200, {
           ok: true,
           name: 'vanguard-ctf-standalone',
+          version: appVersion,
           home,
           config: configInfo.file,
           routes: context.routes.map(r => r.path),
@@ -406,12 +507,29 @@ export async function startHost(options = {}) {
         const text = String(body.text || '').trim()
         if (!sessionId || !text) { json(res, 400, { ok: false, error: '缺少 sessionId 或 text' }); return }
         const controller = context.controller
-        if (controller && typeof controller.wakeSession === 'function') {
-          await controller.wakeSession(sessionId, text.slice(0, 20000))
+        const role = controller?.roleFor?.(sessionId)
+        const challenge = role?.kind === 'challenge-solver' && controller?.state
+          ? controller.state.challenges?.[role.challengeId]
+          : null
+        const trimmed = text.slice(0, 20000)
+        if (challenge && challenge.status === 'waiting_remote' && typeof controller.provideRemote === 'function') {
+          // While a solver is waiting for an environment, the message channel is how the user supplies it.
+          await controller.provideRemote(challenge.id, trimmed, 'user')
+        } else if (controller && typeof controller.wakeSession === 'function') {
+          const agent = context.agents.get(sessionId)
+          if (!agent && challenge) {
+            json(res, 404, { ok: false, error: '会话尚未启动，请先点击「开始任务」', code: 'session_not_started' })
+            return
+          }
+          if (challenge && !challenge.solverRunning && !['solved', 'candidate', 'creating'].includes(challenge.status)
+            && typeof controller.markSolverActive === 'function') {
+            controller.markSolverActive(challenge.id)
+          }
+          await controller.wakeSession(sessionId, trimmed, 'user')
         } else {
           const agent = context.agents.get(sessionId)
           if (!agent) throw new Error('会话不存在')
-          agent.followup({ role: 'user', content: [{ type: 'text', text: text.slice(0, 20000) }], source: { kind: 'user' } })
+          agent.followup({ role: 'user', content: [{ type: 'text', text: trimmed }], source: { kind: 'user' } })
         }
         json(res, 200, { ok: true })
         return
@@ -526,10 +644,6 @@ export async function startHost(options = {}) {
           const challengeId = String(body.challengeId || '')
           const challenge = controller?.state?.challenges?.[challengeId]
           if (!challenge) { json(res, 404, { ok: false, error: '题目不存在' }); return }
-          if (challenge.solverSessionId) {
-            const agent = context.agents.get(challenge.solverSessionId)
-            if (agent) agent.resetBudget()
-          }
           await controller.startChallenge(challengeId, { force: false })
           json(res, 200, { ok: true })
         } catch (error) {
@@ -540,13 +654,6 @@ export async function startHost(options = {}) {
       if (req.method === 'POST' && url.pathname === '/host/challenge/start-all') {
         try {
           const controller = context.controller
-          for (const agent of context.agents.list()) {
-            try {
-              const role = controller.roleFor(agent.id)
-              const challenge = role?.kind === 'challenge-solver' ? controller.state?.challenges?.[role.challengeId] : null
-              if (challenge && challenge.status !== 'solved' && challenge.status !== 'candidate') agent.resetBudget()
-            } catch { /* ignore */ }
-          }
           await controller.startAllChallenges()
           json(res, 200, { ok: true })
         } catch (error) {
@@ -569,6 +676,8 @@ export async function startHost(options = {}) {
             category: String(body.category || 'Misc').trim() || 'Misc',
             description,
             customNotes: String(body.customNotes || '').slice(0, 2000),
+            tags: Array.isArray(body.tags) ? body.tags : [],
+            points: body.points === null || body.points === undefined || body.points === '' ? null : Number(body.points),
             needsRemote: Boolean(remoteText) || Boolean(body.needsRemote),
             attachments: Array.isArray(body.attachments) ? body.attachments : [],
             startImmediately: false,
@@ -591,7 +700,7 @@ export async function startHost(options = {}) {
           const challenge = controller?.state?.challenges?.[challengeId]
           if (!challenge) throw new Error('题目不存在')
           const patch = {}
-          for (const key of ['title', 'category', 'description', 'customNotes', 'remoteText']) {
+          for (const key of ['title', 'category', 'description', 'customNotes', 'remoteText', 'points', 'tags', 'archived']) {
             if (body[key] !== undefined) patch[key] = body[key]
           }
           if (Array.isArray(body.addAttachments)) patch.addAttachments = body.addAttachments
@@ -656,6 +765,12 @@ export async function startHost(options = {}) {
     configFile: configInfo.file,
     async close() {
       if (whaleTimer) { clearInterval(whaleTimer); whaleTimer = null }
+      try { unsubscribeStateSse() } catch { /* ignore */ }
+      try { unsubscribeSessionSse() } catch { /* ignore */ }
+      for (const client of [...sseClients]) {
+        try { client.res.end() } catch { /* ignore */ }
+      }
+      sseClients.clear()
       try { context.contextDispose() } catch { /* ignore */ }
       try { context.mcp.dispose() } catch { /* ignore */ }
       await new Promise(resolve => server.close(() => resolve()))

@@ -3,6 +3,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'release\VanguardCTF'
 
+# Build the React/TypeScript UI into host\ui\app before copying host sources.
+Push-Location -LiteralPath $root
+try {
+    & npm.cmd run build:web
+    if ($LASTEXITCODE -ne 0) { throw 'web UI build failed' }
+} finally {
+    Pop-Location
+}
+
 if (Test-Path -LiteralPath $out) {
     $resolved = (Resolve-Path -LiteralPath $out).Path
     if ($resolved -ne $out) { throw "unexpected output path: $resolved" }
@@ -47,6 +56,9 @@ if (Test-Path -LiteralPath $hostDst) {
         $target = Join-Path $hostDst $name
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
     }
+    Get-ChildItem -LiteralPath $hostDst -Force -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '.dev-home*' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
 }
 
 # 3. Browser-side React UMD files.

@@ -189,10 +189,12 @@ function builtinTools() {
 }
 
 export class Agent {
-  constructor(ctx, { sessionId, workspaceId, title } = {}) {
+  constructor(ctx, { sessionId, workspaceId, title, appWorkspaceId } = {}) {
     this.host = ctx
     this.id = sessionId
     this.workspaceId = workspaceId
+    this.appWorkspaceId = appWorkspaceId || null
+    this.workingDir = null
     this.title = title || 'CTF 会话'
     this.session = { id: sessionId, log: [] }
     this.status = 'idle'
@@ -236,9 +238,14 @@ export class Agent {
     this._lastUsage = null
     this._modelCalls = 0
     this._totalTokens = 0
+    this._inputTokens = 0
+    this._outputTokens = 0
     this._activeMs = 0
     this._turnStartedAt = 0
     this._budgetNotified = false
+    this._timeline = []
+    this._eventSeq = 0
+    this._streamText = ''
   }
 
   followup(message) {
@@ -263,6 +270,8 @@ export class Agent {
   resetBudget() {
     this._modelCalls = 0
     this._totalTokens = 0
+    this._inputTokens = 0
+    this._outputTokens = 0
     this._activeMs = 0
     this._turnStartedAt = 0
     this._budgetNotified = false
@@ -272,14 +281,27 @@ export class Agent {
 
   sessionSnapshot() {
     return {
-      version: 1,
+      version: 2,
       id: this.id,
       workspaceId: this.workspaceId,
+      appWorkspaceId: this.appWorkspaceId || undefined,
+      workingDir: this.workingDir || undefined,
       title: this.title,
       model: { ...this._model },
       history: this._history,
+      timeline: this._timeline.slice(-1500),
+      eventSeq: this._eventSeq,
+      usage: {
+        modelCalls: this._modelCalls,
+        inputTokens: this._inputTokens,
+        outputTokens: this._outputTokens,
+        totalTokens: this._totalTokens,
+        activeMs: this._activeMs,
+      },
       budget: {
         modelCalls: this._modelCalls,
+        inputTokens: this._inputTokens,
+        outputTokens: this._outputTokens,
         totalTokens: this._totalTokens,
         activeMs: this._activeMs,
         budgetNotified: this._budgetNotified,
@@ -296,12 +318,78 @@ export class Agent {
       if (data.model.reasoningEffort) this._model.reasoningEffort = data.model.reasoningEffort
     }
     if (typeof data.title === 'string' && data.title) this.title = data.title
+    if (Array.isArray(data.timeline)) this._timeline = data.timeline.filter(item => item && typeof item === 'object').slice(-1500)
+    if (!this._timeline.length && this._history.length) this._backfillTimelineFromHistory()
+    this._eventSeq = Number(data.eventSeq) || this._timeline.reduce((max, item) => Math.max(max, Number(item.seq) || 0), 0)
+    if (data.appWorkspaceId) this.appWorkspaceId = String(data.appWorkspaceId)
+    if (typeof data.workingDir === 'string' && data.workingDir) this.workingDir = data.workingDir
+    if (data.usage && typeof data.usage === 'object') {
+      this._inputTokens = Number(data.usage.inputTokens) || 0
+      this._outputTokens = Number(data.usage.outputTokens) || 0
+    }
     if (data.budget && typeof data.budget === 'object') {
       this._modelCalls = Number(data.budget.modelCalls) || 0
       this._totalTokens = Number(data.budget.totalTokens) || 0
       this._activeMs = Number(data.budget.activeMs) || 0
+      if (!data.usage) {
+        this._inputTokens = Number(data.budget.inputTokens) || 0
+        this._outputTokens = Number(data.budget.outputTokens) || 0
+      }
       this._budgetNotified = Boolean(data.budget.budgetNotified)
     }
+  }
+
+  /** Older sessions only persisted message history. Build a read-only work timeline for the new UI. */
+  _backfillTimelineFromHistory() {
+    const entries = []
+    const tools = new Map()
+    let seq = 0
+    const push = entry => {
+      const item = { ...entry, seq: ++seq, at: entry.at || '' }
+      entries.push(item)
+      return item
+    }
+    for (const message of this._history) {
+      if (!message || typeof message !== 'object') continue
+      if (message.role === 'user') {
+        const text = typeof message.content === 'string' ? message.content : textOf(message.content)
+        if (!/^你是 DSH CTF 模式中的独立解题会话。|^请基于本会话已有分析继续推进解题|^flag 已记录为本题解出/.test(text)) {
+          push({ kind: 'user', id: `legacy_user_${seq + 1}`, text })
+        }
+      } else if (message.role === 'assistant') {
+        const text = typeof message.content === 'string' ? message.content : textOf(message.content)
+        if (text.trim()) push({ kind: 'assistant', id: `legacy_asst_${seq + 1}`, text })
+        for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
+          const id = call.id || `legacy_call_${seq + 1}`
+          const tool = push({
+            kind: 'tool',
+            id,
+            name: call.function?.name || '',
+            arguments: call.function?.arguments || '{}',
+            status: 'done',
+          })
+          tools.set(id, tool)
+        }
+      } else if (message.role === 'tool') {
+        const entry = tools.get(message.tool_call_id)
+        if (entry) {
+          const content = typeof message.content === 'string' ? message.content : textOf(message.content)
+          entry.result = content
+          const isError = /^工具执行失败：|^参数解析失败：|^工具执行被取消|^命令超时|^工具返回错误：/m.test(content)
+            || /^退出码 [1-9]\d*/m.test(content)
+          entry.isError = isError
+          entry.status = isError ? 'error' : 'done'
+          if (!isError && entry.name === 'write_file') {
+            try {
+              const parsed = JSON.parse(entry.arguments || '{}')
+              if (parsed?.path) entry.fileChanges = [{ path: String(parsed.path), action: 'write' }]
+            } catch { /* ignore */ }
+          }
+          tools.delete(message.tool_call_id)
+        }
+      }
+    }
+    this._timeline = entries.slice(-1500)
   }
 
   /** Usage counters only; solving is never stopped by a fixed budget. */
@@ -309,8 +397,76 @@ export class Agent {
     return {
       exceeded: '',
       modelCalls: this._modelCalls,
+      inputTokens: this._inputTokens,
+      outputTokens: this._outputTokens,
       totalTokens: this._totalTokens,
       activeMs: this._activeMs + (this._turnStartedAt ? Date.now() - this._turnStartedAt : 0),
+    }
+  }
+
+  usageSnapshot() {
+    const activeMs = this._activeMs + (this._turnStartedAt ? Date.now() - this._turnStartedAt : 0)
+    return {
+      modelCalls: this._modelCalls,
+      inputTokens: this._inputTokens,
+      outputTokens: this._outputTokens,
+      totalTokens: this._totalTokens,
+      activeMs,
+      running: this.status === 'running',
+    }
+  }
+
+  _now() {
+    return new Date().toISOString()
+  }
+
+  _pushTimeline(entry) {
+    this._timeline.push(entry)
+    if (this._timeline.length > 1500) this._timeline.splice(0, this._timeline.length - 1500)
+    return entry
+  }
+
+  _emitSessionEvent(type, data, { timeline } = {}) {
+    const seq = ++this._eventSeq
+    const at = data?.at || this._now()
+    const payload = { ...(data || {}), seq, at }
+    if (timeline) {
+      this._pushTimeline({ ...timeline, seq, at })
+    }
+    this.host.emit('session/event', this.session, { type, data: payload })
+    return payload
+  }
+
+  _latestTool() {
+    for (let i = this._timeline.length - 1; i >= 0; i -= 1) {
+      if (this._timeline[i]?.kind === 'tool') return this._timeline[i]
+    }
+    return null
+  }
+
+  _latestAssistant() {
+    for (let i = this._timeline.length - 1; i >= 0; i -= 1) {
+      if (this._timeline[i]?.kind === 'assistant') return this._timeline[i]
+    }
+    return null
+  }
+
+  activitySnapshot() {
+    const tool = this._latestTool()
+    const assistant = this._latestAssistant()
+    const last = this._timeline[this._timeline.length - 1] || null
+    return {
+      running: this.status === 'running',
+      lastTool: tool ? {
+        id: tool.id,
+        name: tool.name,
+        status: tool.status,
+        at: tool.at,
+        durationMs: tool.durationMs,
+      } : null,
+      lastAssistant: assistant ? { at: assistant.at, text: String(assistant.text || '').slice(0, 240) } : null,
+      lastEventAt: last?.at || null,
+      lastEventSeq: this._eventSeq,
     }
   }
 
@@ -338,6 +494,11 @@ export class Agent {
       running: this._running,
       model: { ...this._model },
       budget: this._budgetStatus(),
+      usage: this.usageSnapshot(),
+      appWorkspaceId: this.appWorkspaceId || null,
+      timeline: this._timeline.slice(-600),
+      eventSeq: this._eventSeq,
+      streaming: this.status === 'running' ? this._streamText : '',
       messages,
     }
   }
@@ -359,6 +520,7 @@ export class Agent {
   }
 
   _workspacePath() {
+    if (this.workingDir) return this.workingDir
     const workspace = this.host.workspaceRegistry?.get?.(this.workspaceId)
     return workspace?.path || this.host.root || process.cwd()
   }
@@ -536,9 +698,15 @@ export class Agent {
     this._turnStartedAt = Date.now()
     let reason = null
     try {
-      this.host.emit('session/event', this.session, {
-        type: 'user/message',
-        data: { id: message?.id || `msg_${Date.now()}`, role: 'user', content: [{ type: 'text', text: userText }], source: message?.source || { kind: 'user' } },
+      const userId = message?.id || `msg_${Date.now()}`
+      const source = message?.source || { kind: 'user' }
+      this._emitSessionEvent('user/message', {
+        id: userId,
+        role: 'user',
+        content: [{ type: 'text', text: userText }],
+        source,
+      }, {
+        timeline: source?.kind === 'user' ? { kind: 'user', id: userId, text: userText, source } : undefined,
       })
       const maxSteps = Math.max(1, Math.min(200, this.host.maxStepsPerTurn || 60))
       for (let step = 1; step <= maxSteps; step++) {
@@ -549,6 +717,7 @@ export class Agent {
         let finish = null
         let usage = null
         const inputChars = JSON.stringify(this._history).length
+        this._streamText = ''
         const stream = this.host.llm.stream(this._model, {
           system: this._systemPrompt(),
           messages: this._history,
@@ -561,7 +730,8 @@ export class Agent {
           if (!chunk) continue
           if (chunk.type === 'text-delta' && chunk.text) {
             text += chunk.text
-            this.host.emit('session/event', this.session, { type: 'llm/delta', data: { text: chunk.text, step } })
+            this._streamText = text
+            this._emitSessionEvent('llm/delta', { text: chunk.text, step })
           } else if (chunk.type === 'usage') {
             usage = chunk.usage
           } else if (chunk.type === 'tool-call-delta') {
@@ -577,19 +747,44 @@ export class Agent {
         }
         this._lastUsage = usage
         this._modelCalls += 1
+        let inputTokens = 0
+        let outputTokens = 0
         let callTokens = 0
         if (usage && typeof usage === 'object') {
           const total = Number(usage.total_tokens ?? 0) || 0
           const prompt = Number(usage.prompt_tokens ?? 0) || 0
           const completion = Number(usage.completion_tokens ?? 0) || 0
+          inputTokens = prompt
+          outputTokens = completion
           callTokens = total || (prompt + completion)
         }
+        let outputChars = text.length
+        for (const call of calls.values()) outputChars += (call.arguments || '').length + (call.name || '').length
         if (!callTokens) {
-          let outputChars = text.length
-          for (const call of calls.values()) outputChars += (call.arguments || '').length + (call.name || '').length
-          callTokens = Math.ceil((inputChars + outputChars) / 4)
+          inputTokens = Math.ceil(inputChars / 4)
+          outputTokens = Math.ceil(outputChars / 4)
+          callTokens = inputTokens + outputTokens
+        } else if (callTokens && inputTokens + outputTokens !== callTokens) {
+          // Some providers report only prompt/completion or only a total; keep the split and total consistent.
+          if (!inputTokens && !outputTokens) {
+            const ratio = inputChars / Math.max(1, inputChars + outputChars)
+            inputTokens = Math.round(callTokens * ratio)
+            outputTokens = Math.max(0, callTokens - inputTokens)
+          } else if (!inputTokens) {
+            inputTokens = Math.max(0, callTokens - outputTokens)
+          } else if (!outputTokens) {
+            outputTokens = Math.max(0, callTokens - inputTokens)
+          }
+          if (inputTokens + outputTokens !== callTokens) {
+            const ratio = callTokens / Math.max(1, inputTokens + outputTokens)
+            inputTokens = Math.round(inputTokens * ratio)
+            outputTokens = Math.max(0, callTokens - inputTokens)
+          }
         }
+        this._inputTokens += inputTokens
+        this._outputTokens += outputTokens
         this._totalTokens += callTokens
+        this._streamText = ''
         if (finish?.kind === 'aborted' || this._abort.signal.aborted) { reason = { kind: 'aborted' }; break }
         if (finish?.kind === 'error') {
           reason = { kind: 'error', error: finish.error || finish.failure || { message: '模型请求失败' } }
@@ -606,6 +801,24 @@ export class Agent {
             }))
         }
         this._history.push(assistant)
+        if (text.trim()) {
+          const assistantId = `asst_${this.id}_${this._eventSeq + 1}`
+          this._emitSessionEvent('assistant/message', {
+            id: assistantId,
+            role: 'assistant',
+            text,
+            step,
+            toolCalls: (assistant.tool_calls || []).map(call => ({ id: call.id, name: call.function?.name || '' })),
+          }, {
+            timeline: {
+              kind: 'assistant',
+              id: assistantId,
+              text,
+              step,
+              toolCalls: (assistant.tool_calls || []).map(call => ({ id: call.id, name: call.function?.name || '' })),
+            },
+          })
+        }
         if (!assistant.tool_calls || assistant.tool_calls.length === 0) {
           reason = finish?.kind === 'length' ? { kind: 'completed', note: 'truncated' } : { kind: 'completed' }
           break
@@ -620,10 +833,51 @@ export class Agent {
             prefix = `参数解析失败：${error?.message ?? error}\n`
             args = {}
           }
-          this.host.emit('session/event', this.session, { type: 'tool/call', data: { id: call.id, name: call.function.name, arguments: rawArgs, step } })
+          const callEvent = this._emitSessionEvent('tool/call', {
+            id: call.id,
+            name: call.function.name,
+            arguments: rawArgs,
+            step,
+          }, {
+            timeline: {
+              kind: 'tool',
+              id: call.id,
+              name: call.function.name,
+              arguments: rawArgs,
+              step,
+              status: 'running',
+              startedAt: this._now(),
+            },
+          })
+          const startedAt = Date.now()
           const result = prefix + await this._executeTool(call.function.name, args, rawArgs)
           const content = truncate(result, 30000)
-          this.host.emit('session/event', this.session, { type: 'tool/result', data: { id: call.id, name: call.function.name, content, step } })
+          const isError = /^工具执行失败：|^参数解析失败：|^工具执行被取消|^命令超时|^工具返回错误：/m.test(result)
+            || /^退出码 [1-9]\d*/m.test(result)
+          const durationMs = Date.now() - startedAt
+          const finishedAt = this._now()
+          this._emitSessionEvent('tool/result', {
+            id: call.id,
+            name: call.function.name,
+            content,
+            step,
+            isError,
+            durationMs,
+          }, {})
+          const entry = this._timeline.find(item => item.kind === 'tool' && item.id === call.id)
+          if (entry) {
+            entry.status = isError ? 'error' : 'done'
+            entry.result = truncate(result, 12000)
+            entry.isError = isError
+            entry.durationMs = durationMs
+            entry.finishedAt = finishedAt
+            if (!isError && call.function.name === 'write_file') {
+              try {
+                const parsed = parseArgs(rawArgs)
+                if (parsed?.path) entry.fileChanges = [{ path: String(parsed.path), action: 'write' }]
+              } catch { /* invalid args were reported in the result */ }
+            }
+          }
           this._history.push({ role: 'tool', tool_call_id: call.id, content })
         }
         try { this.host.saveSession?.(this) } catch { /* ignore */ }
@@ -649,9 +903,14 @@ export class Agent {
         this._turnStartedAt = 0
       }
       this._abort = null
-      this.host.emit('session/event', this.session, {
-        type: 'turn/end',
-        data: { reason, usage: this._lastUsage || undefined, budget: this._budgetStatus() },
+      this._streamText = ''
+      this._emitSessionEvent('turn/end', {
+        reason,
+        usage: this._lastUsage || undefined,
+        budget: this._budgetStatus(),
+        counters: this.usageSnapshot(),
+      }, {
+        timeline: { kind: 'turn-end', reason },
       })
       try { this.host.saveSession?.(this) } catch { /* ignore */ }
     }

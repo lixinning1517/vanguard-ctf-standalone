@@ -6,6 +6,7 @@
 
 简体中文 | [English](README.en.md)
 
+[![Standalone](https://img.shields.io/badge/standalone-0.2.0-2563eb)](docs/UI_V2.md)
 [![Release](https://img.shields.io/badge/release-v2026.29.0-2563eb)](#版本与更新)
 [![Plugin](https://img.shields.io/badge/dsh--ctf-1.10.0--vanguard-0ea5e9)](#二次开发声明)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-0.4.0--rc.1%20%7C%200.3.0--rc.2%2B-10b981)](docs/DSH_COMPATIBILITY.md)
@@ -15,6 +16,15 @@
 [![CI](https://img.shields.io/badge/CI-smoke%20%2B%20plugin%20tests-22c55e)](.github/workflows/ci.yml)
 
 </div>
+
+> [!NOTE]
+> **独立桌面应用 Vanguard CTF Standalone 0.2.0**
+>
+> 本仓库当前同时是独立的 Windows 桌面应用源码：Electron 外壳 + 自带 Agent 运行时与内嵌 Python，不依赖 DSH。0.2.0 新增现代化三栏工作台、多工作空间隔离、本地附件导入/批量建题、独立题目会话、SSE 实时时间线、文件预览、进展/题解/用量面板、深浅主题。
+>
+> 新界面说明与验收见 **[docs/UI_V2.md](docs/UI_V2.md)**，独立宿主运行/打包/旧数据迁移见 **[host/README.md](host/README.md)**。
+>
+> 下文主要描述被本应用保留为「高级工作台」与核心引擎的 `dsh-ctf/` 插件及 `dsh-guosai-preset/` 解题预设；其中高级功能在桌面版 `/legacy` 中继续可用。
 
 > [!IMPORTANT]
 > **二次开发声明（Derived From）**  

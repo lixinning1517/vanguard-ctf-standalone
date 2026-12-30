@@ -1,0 +1,190 @@
+# Vanguard CTF 0.2.0 — 工作空间、题目与独立会话工作台
+
+本次升级保留独立宿主、Agent 运行时、Electron 外壳和 vanguard 高级能力，新增了产品级的工作空间层与一套 React + TypeScript + Vite 桌面工作台。旧工作台仍可通过 `/legacy` 或「高级工作台」入口打开。
+
+## 1. 新信息架构
+
+```text
+工作空间 Workspace（用户产品层，独立数据目录）
+  └── 题目 Challenge（独立目录 / 独立 solverSessionId / 独立状态）
+        └── Agent 会话 Session（历史、工具过程、用量、文件产出）
+```
+
+- 用户级工作空间注册表：`<VANGUARD_HOME>/app-workspaces.json`。
+- 工作空间目录中的数据仍由 vanguard 控制器管理：`<root>/.ctf/state.json`、`CTF/`、`理论题/`、`最终题解wp/`。
+- 每个题目目录：`CTF/<方向>/<标题>/`，其中包含 `附件/`、`分析/`、`解题脚本/`、`题目描述.md`，解题 Agent 写入 `wp.md`、`本题flag.txt` 等文件。
+- 每个解题 Agent 固定绑定到题目目录（`workingDirectory` 服务 + `agent.workingDir` 持久化），内置 `bash/read_file/write_file/list_dir` 以题目目录为工作目录，而不是共享的 `CTF/` 根目录。
+- Agent 会话保存在 `<VANGUARD_HOME>/sessions/<sessionId>.json`。0.2.0 新增 `timeline`、`usage`、`appWorkspaceId`、`workingDir`，并兼容读取 0.1.x 的 `budget` 与纯消息历史。
+
+## 2. 界面与交互
+
+### 工作空间总览
+
+- 左侧可折叠/拖拽宽度的导航栏：品牌、新建/打开工作空间、最近使用、工作空间列表（可展开查看题目状态）、已归档、模型设置、应用设置、高级工作台、版本。
+- 总览顶部：工作空间名称、本地路径、工作空间设置、导入题目、新建题目。
+- 紧凑统计：题目总数、运行中、待处理、待确认、已完成、真实完成进度、Token 用量。
+- 搜索（标题/描述/标签）、分类筛选、状态筛选、5 种排序、卡片/列表视图、已归档视图。
+- 题目卡片：分类、分值、标题、状态图标+文字、真实进展摘要、标签、模型、活跃时长、附件数、最近更新时间；右上更多菜单包含查看详情、编辑、打开本地目录、导出题解、归档/取消归档、删除。
+- 空工作空间展示拖拽引导区；向工作空间任意位置拖入文件会打开导入面板。
+
+### 题目导入与编辑
+
+- 本地附件：拖拽或文件选择，多文件，同一道题多个附件；`每个文件单独创建一道题（批量）`模式；展示文件大小/类型；读取与上传进度；逐项失败原因。
+- 手动建题；比赛平台导入保留为独立预留页，已有 PolarCTF 导入仍在高级工作台。
+- 字段：名称、分类、描述、分值、附件、备注、自定义标签、远程环境/容器地址、创建后是否自动开始。
+- 编辑题目：修改全部字段、追加/移除附件、更新远程地址；运行中/待继续的会话会通过控制器 `provideRemote()` 收到新地址。
+- 会话输入区：追加附件、补充题目信息、切换当前会话模型、Enter 发送/Shift+Enter 换行、暂停、继续、停止、发送；运行中发送的消息会排队，并明确提示。
+
+### 独立题目会话
+
+采用「全局侧栏（工作空间/题目导航）+ 中央会话 + 右侧信息面板」三栏布局。
+
+- 顶部面包屑：返回工作空间、工作空间/分类/题目标题、状态、当前模型、活跃时长、更多菜单、右栏折叠。
+- 中央时间线：用户消息、Agent 回复（Markdown、GFM 表格、代码高亮、复制、长文折叠）、可折叠工具调用（参数/结果/错误/耗时/文件变更）、回合结束、异常、最终输出、流式回复。
+- 控制器内部提示词（初始题目 prompt、自动收尾提示等）不会作为用户消息展示；它们仍保留给模型和 Agent 历史。旧会话回填时也会过滤已知内部提示。
+- 右侧 Tab：
+  - **详情**：题目信息、描述、附件、用户备注、远程环境、打开本地目录；
+  - **进展**：真实状态、正在进行的工具、已完成工具、待处理事项、关键工作节点、异常/等待原因、运行统计；不生成虚假百分比；
+  - **文件**：可展开文件树、刷新、打开本地目录、文本/Markdown/代码/图片/二进制预览、文件不存在提示；
+  - **题解**：候选/确认结果、候选依据、确认/驳回到控制器 `verifyFlag`、`wp.md` Markdown 预览与导出；
+  - **用量**：调用数、输入/输出/总 Token、活跃时长、当前模型、工作空间历史累计与统计口径。
+- 右侧栏可折叠为图标轨、可拖拽宽度；会话滚动位置按题目保存在 sessionStorage，返回会话会恢复历史与滚动位置。
+- 工作空间可切换、编辑名称/图标/颜色、归档/恢复、删除。删除时区分：
+  - 仅删除应用内记录与会话历史，保留本地文件；
+  - 同时删除本地 Vanguard 数据，需输入工作空间全名二次确认，且只删除 `.ctf`、`CTF`、`理论题`、`最终题解wp` 四个受管目录，**不删除工作空间根目录或其他文件**。
+
+## 3. 实时同步
+
+- 新增宿主 SSE：`GET /host/events`。
+  - `event: ready` 在连接/重连时发送；
+  - `event: state` 来自控制器事件订阅，只作为通知；前端 260ms 去抖后拉取一次 `/host/overview`，避免高频全量刷新；
+  - `event: session` 推送增量会话事件（用户消息、assistant 文本、工具调用/结果、token、回合结束），前端按 `seq` 去重并检测缺口；发生缺口或重连时自动重新拉取该会话快照并重放缓冲事件。
+- Agent 流式文本（`llm/delta`）和工具事件都带递增事件序号；会话快照包含 `eventSeq` 与当前 `streaming` 文本，重连可恢复。
+- EventSource 自动重连；断开时界面提示并切换到 6 秒轮询兜底，恢复后回到 30 秒低频兜底。
+- 运行中的任务在切换题目或页面时保持运行；返回题目会恢复时间线和滚动位置。
+- 共用 store：侧栏、总览统计、题目卡片和会话页全部读取同一份 `/host/overview` + `/host/session` 数据。
+
+## 4. 数据持久化与迁移
+
+- 每次保存工作空间注册表采用临时文件 + rename；损坏时备份为 `app-workspaces.json.corrupt-<timestamp>.json` 并在界面给出恢复提示。
+- 旧版单根目录数据（`<VANGUARD_HOME>/ctf-plugin.json` + `<root>/.ctf/state.json`）首次启动会自动注册为默认工作空间，名称取目录名，并恢复题目。
+- 修复了 Windows 短路径（8.3）与真实长路径比较不一致的问题（`sameDirectory` 使用 native realpath + 大小写归一化），避免合法旧状态被误隔离。
+- `workingDirectory` 固定在 Agent 快照中，重启后继续对话时不会回退到共享目录。
+- 旧会话无 `timeline` 时由历史消息回填为只读时间线，并过滤已知控制器内部 prompt。
+- 用量计数不再在「继续/一键开始」时清零，成为真实的会话累计；强制预算仍然是 0.1.6 起已移除的行为。
+
+## 5. 关键新增/修改接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/host/workspaces` | 产品工作空间列表、活动空间、每空间题目摘要、用量、加载/恢复错误 |
+| POST | `/host/workspaces/create` | 创建或打开工作空间并激活（支持 `openExisting`） |
+| POST | `/host/workspaces/activate` | 切换活动工作空间；有运行中/启动中任务时返回 409，任务不被中断 |
+| POST | `/host/workspaces/update` | 修改名称/图标/颜色 |
+| POST | `/host/workspaces/archive` | 归档/恢复；归档活动空间时安全切换 |
+| POST | `/host/workspaces/delete` | 删除记录/受管目录；支持仅移除、删除受管目录 + 名称二次确认 |
+| GET | `/host/overview` | 总览统一数据源（控制器状态 + 题目活动 + 会话用量 + 模型配置） |
+| GET | `/host/events` | 新 UI 的宿主 SSE |
+| GET | `/host/session` | 会话快照：时间线、流式文本、usage、模型、消息；未启动时 HTTP 200 + `code=session_not_started` |
+| POST | `/host/session/send` | 用户消息；running 时进入队列，waiting_remote 时走 `provideRemote` |
+| POST | `/host/session/model` | 切换当前会话模型（不改变全局默认） |
+| POST | `/host/challenge/stop` | `mode=pause` 暂停保留队列；`mode=stop` 同时清空队列 |
+| POST | `/host/challenge/archive` | 题目归档/取消归档（运行中禁止归档） |
+| POST | `/host/challenge/delete` | 删除题目（运行中拒绝，避免竞态） |
+| GET | `/host/challenge/files` | 题目目录树（深度/节点/符号链接限制） |
+| GET | `/host/challenge/file` | 安全文件预览（文本/Markdown/代码/图片/二进制提示，大小限制） |
+| GET | `/host/challenge/export` | 读取真实 `wp.md` 供前端下载 |
+| POST | `/host/open-dir` | 用系统文件管理器打开题目或工作空间目录 |
+| GET/POST | `/host/settings...` | 保留模型配置与测试连接 |
+
+宿主同时保留原有 `/ctf-plugin/api/*` 原生控制器路由，旧工作台继续使用。
+
+## 6. 工程结构
+
+```text
+web/
+  index.html
+  src/
+    main.tsx / App.tsx
+    api.ts / types.ts / format.ts / hooks.ts / desktop.ts / styles.css
+    store/AppStore.tsx
+    components/
+      Sidebar.tsx Overview.tsx ChallengeCard.tsx ChallengeModals.tsx
+      SessionPage.tsx SessionTimeline.tsx SessionPanels.tsx FilePanel.tsx
+      WorkspaceModals.tsx SettingsModals.tsx Welcome.tsx Markdown.tsx
+      ui.tsx status.tsx
+vite.config.ts
+host/
+  workspaces.mjs     产品工作空间存储、安全迁移/删除目录清单
+  app-api.mjs        工作空间/总览/会话/文件/导出等宿主 API
+  redact.mjs         展示前凭据脱敏
+  server.mjs         新静态入口、SSE、IPC 对应路由、启动对齐
+  electron/main.mjs + preload.cjs  桌面目录选择、打开目录、旧工作台窗口
+  ui/app/            Vite 构建产物（每次 build:web 覆盖）
+```
+
+## 7. 回归与验收
+
+测试根目录：`D:\Chat-gpt\CTF智能体开发\vanguard-ctf-standalone`
+
+```powershell
+npm run typecheck:web
+npm run build:web
+npm run test:workspaces
+npm run test:migration
+npm run test:ui:v2
+npm run test:ui:controls
+npm run test:ui:nomodel
+npm run test:electron:v2
+npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
+```
+
+本次实际结果（2026-12-30 至 2026-12-31）：
+
+- `tsc --noEmit`：通过。
+- `test:workspaces`：通过。覆盖双工作空间、真实并发保护、输入/输出 Token、SSE ready/state、重启恢复、题目导出、归档、删除工作空间与本地受管目录。
+- `test:migration`：通过。旧 pointer+state 自动迁移，损坏注册表自动备份并恢复默认空间。
+- `test:ui:v2`：通过，0 控制台错误。真实浏览器覆盖欢迎页、空状态、拖拽导入多附件、创建后启动 Agent（测试中使用脚本化 LLM，工具/文件/会话均为真实）、追加附件、编辑题目、文件树与 Markdown 预览、题解导出、运行后追问、搜索、卡片/列表切换、第二工作空间隔离、返回会话恢复历史、工作空间/模型设置、深浅主题、宿主重启并重载页面后的恢复，以及同一页面断网后 SSE 自动重连并继续发送/接收消息。
+- `test:ui:controls`：通过，0 控制台错误。覆盖运行中→暂停→切换模型→继续→清空排队并停止、候选结果确认、题目归档/取消归档、删除当前工作空间并删除本地受管目录。
+- `test:ui:nomodel`：通过，0 控制台错误。无 API Key 时显示模型未配置提醒；开始任务会引导到模型设置，并显示「尚未配置 Key」。
+- `test:electron:v2`：开发态、打包后的便携版 `release/VanguardCTF/VanguardCTF.exe`、以及静默安装到临时目录的安装版均通过。Electron 窗口加载、preload 桥接（选择目录/打开目录/打开旧工作台）、创建工作空间和题目、旧高级工作台新窗口均可工作，0 控制台错误；安装版临时目录在测试后已清理。
+- `scripts/build-installer.ps1`：成功构建 `dist/VanguardCTF-Setup-0.2.0.exe`（约 216.4 MB，SHA-256 `646799E092CF4403F93FACD43E1B1931E2A67D6B90DA85377A74D2E6CBC8C2F3`），便携版与安装包均包含新 UI 和桌面 preload。
+- `real-llm-smoke.mjs`（真实 DeepSeek，可选）：通过。用一道合成 Base64 题目确认真实模型、工具调用、flag 上报、时间线、输入/输出 Token 统计在 0.2.0 下均正常；该测试只生成临时工作空间，不接触真实比赛数据。自动化 UI 截图仍来自脚本化模型以保持可重复和零额度消耗。
+
+### 关于测试数据
+
+为了让验收可重复且不消耗真实模型额度，浏览器/Electron 测试中的 LLM 是**测试进程内脚本化的假模型**。工作空间注册表、控制器、题目工作目录、附件、工具执行（`list_dir`、`write_file`、`ctf_report_flag`）、会话持久化、SSE、文件预览、导出和 Electron 窗口都是真实运行路径。测试题目、Flag、文件名均为合成的演示数据（如 `flag{ui_demo}`、`flag{candidate_demo}`），不包含任何真实比赛 Flag 或密钥。候选确认流程的验收使用测试夹具将题目置为 candidate 状态，然后通过真实界面和 `verifyFlag` 控制器完成确认。
+
+## 8. 截图
+
+截图位于 [docs/screenshots](screenshots)，拍摄自真实浏览器/Electron：
+
+| 文件 | 内容 |
+| --- | --- |
+| `01-welcome-dark.png` | 首次启动欢迎页 |
+| `02-empty-workspace-dark.png` | 空工作空间与拖拽引导 |
+| `03-overview-solved-dark.png` | 完成状态题目卡片 |
+| `04-session-progress-dark.png` | 独立会话三栏：时间线/工具调用/进展/运行统计 |
+| `05-session-files-dark.png` | 文件树与 Markdown 预览 |
+| `06-session-result-solved-dark.png` | 题解与确认结果 |
+| `07-session-usage-dark.png` | 用量与工作空间累计 |
+| `08-session-followup-dark.png` | 追问与最终输出 |
+| `09-overview-solved-dark.png` | 返回总览的状态同步 |
+| `10-second-workspace-dark.png` | 第二个独立工作空间 |
+| `11-session-restored-dark.png` | 切换后返回的会话历史 |
+| `12-workspace-settings-dark.png` | 工作空间设置、归档、删除入口 |
+| `13-model-settings-dark.png` | 模型设置与连接测试 |
+| `14-overview-light.png` | 浅色主题总览 |
+| `15-session-light.png` | 浅色主题会话 |
+| `16-after-restart-light.png` | 宿主重启后的会话恢复 |
+| `17-electron-desktop.png` | Electron 桌面窗口 |
+| `18-no-model-model-settings.png` | 无模型配置状态引导 |
+
+## 9. 已知边界与后续
+
+- **不跨工作空间并发运行**：vanguard 控制器当前是单活动根目录设计。为避免旧 Agent 的工具调用写入错误目录，切换工作空间时如存在运行中或启动中的任务，会明确拒绝并返回 409；任务不会被打断。用户可等待任务结束或先暂停/停止再切换。切换题目不受影响。
+- 切换工作空间时，需要等当前活动根目录停止后才更换；未实现同一进程内多个控制器并行。
+- 比赛平台的新统一导入入口只做了预留页；原 PolarCTF 导入与高级能力保留在旧工作台。
+- 运行中发送的消息在 Agent 当前步骤结束后才进入历史/时间线；界面会显示“已发送，步骤结束后处理”的提示，而不是伪造一条已处理消息。
+- 真实大附件导入受控制器单题 200 MB 限制；浏览器端使用 base64 上传。
+- 耗时任务与真实模型链路仍建议在真实比赛前用实际题目验收一遍；本次自动化验证使用脚本化模型。

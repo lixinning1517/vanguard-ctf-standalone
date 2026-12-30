@@ -1,9 +1,12 @@
-import { app, BrowserWindow, Menu, shell, dialog } from 'electron'
+import { app, BrowserWindow, Menu, shell, dialog, ipcMain } from 'electron'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { startHost } from '../server.mjs'
 
 let host = null
 let win = null
+let legacyWin = null
+const here = path.dirname(fileURLToPath(import.meta.url))
 let quitting = false
 
 if (!app.requestSingleInstanceLock()) {
@@ -35,15 +38,55 @@ async function boot() {
   const port = process.env.VANGUARD_PORT ? Number(process.env.VANGUARD_PORT) : 0
   host = await startHost({ port })
   Menu.setApplicationMenu(null)
+  ipcMain.handle('vanguard:select-directory', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择本地工作目录',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return result.canceled ? null : (result.filePaths[0] || null)
+  })
+  ipcMain.handle('vanguard:open-directory', async (_event, target) => {
+    const value = String(target || '')
+    if (!value) return { ok: false, error: '缺少目录路径' }
+    const error = await shell.openPath(value)
+    return error ? { ok: false, error } : { ok: true }
+  })
+  ipcMain.handle('vanguard:open-legacy', async () => {
+    if (!host) return { ok: false }
+    if (legacyWin && !legacyWin.isDestroyed()) {
+      legacyWin.show()
+      legacyWin.focus()
+      return { ok: true }
+    }
+    legacyWin = new BrowserWindow({
+      width: 1500,
+      height: 940,
+      minWidth: 1024,
+      minHeight: 680,
+      backgroundColor: '#0e0f11',
+      title: 'Vanguard CTF 高级工作台',
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    legacyWin.setMenuBarVisibility(false)
+    legacyWin.loadURL(`http://127.0.0.1:${host.port}/legacy`)
+    legacyWin.on('closed', () => { legacyWin = null })
+    return { ok: true }
+  })
   win = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#0d1015',
+    backgroundColor: '#0e0f11',
     title: 'Vanguard CTF 解题工作台',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -55,5 +98,8 @@ async function boot() {
     try { shell.openExternal(url) } catch { /* ignore */ }
     return { action: 'deny' }
   })
-  win.on('closed', () => { win = null })
+  win.on('closed', () => {
+    win = null
+    if (legacyWin && !legacyWin.isDestroyed()) legacyWin.close()
+  })
 }

@@ -6,6 +6,7 @@ import { LocalLlm } from './llm.mjs'
 import { Agent } from './agent.mjs'
 import { McpClient } from './mcp.mjs'
 import { defaultPython } from './config.mjs'
+import { WorkspaceStore } from './workspaces.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const forkRoot = path.resolve(here, '..')
@@ -20,6 +21,12 @@ export function createHostContext({ home }) {
   const workspaces = new Map()
   const byId = new Map()
   const llm = new LocalLlm(home)
+  const appWorkspaces = new WorkspaceStore(home)
+  // Smooth migration from the old single-root layout: ctf-plugin.json points at the last active root.
+  try {
+    const pointer = JSON.parse(fs.readFileSync(path.join(home, 'ctf-plugin.json'), 'utf8'))
+    if (pointer?.root) appWorkspaces.ensureLegacy(pointer.root)
+  } catch { /* first run or no legacy workspace */ }
   const workspacesFile = path.join(home, 'workspaces.json')
   const sessionsDir = path.join(home, 'sessions')
   try {
@@ -42,6 +49,15 @@ export function createHostContext({ home }) {
         : null
       // Platform-access sessions may hold platform credentials in their history; keep them in memory only.
       if (role && String(role.kind || '').includes('platform')) return
+      if (!agent.appWorkspaceId) {
+        const vanguard = workspaces.get(agent.workspaceId)
+        let pathHint = vanguard?.path
+        if (!pathHint) {
+          try { pathHint = agent._workspacePath?.() } catch { /* ignore */ }
+        }
+        const owner = appWorkspaces.ownerForPath(pathHint)
+        if (owner) agent.appWorkspaceId = owner.id
+      }
       fs.mkdirSync(sessionsDir, { recursive: true })
       const file = path.join(sessionsDir, String(agent.id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')
       const tmp = file + '.tmp'
@@ -149,7 +165,12 @@ export function createHostContext({ home }) {
       const id = sessionId || crypto.randomUUID()
       if (byId.has(id)) return { sessionId: id }
       if (!workspaces.has(workspaceId)) throw new Error('工作区不存在：' + workspaceId)
-      const agent = new Agent(context, { sessionId: id, workspaceId, title: agentPreset ? `CTF · ${agentPreset}` : 'CTF 会话' })
+      const agent = new Agent(context, {
+        sessionId: id,
+        workspaceId,
+        title: agentPreset ? `CTF · ${agentPreset}` : 'CTF 会话',
+        appWorkspaceId: appWorkspaces.activeId() || undefined,
+      })
       agent.preset = agentPreset || 'default'
       agents.register(agent)
       return { sessionId: id }
@@ -183,6 +204,16 @@ export function createHostContext({ home }) {
     setPolicy() { return true },
   }
 
+  // The vanguard controller uses this optional service to bind an Agent to its challenge/theory directory.
+  const workingDirectory = {
+    async set(agent, dir) {
+      if (agent && dir) agent.workingDir = path.resolve(String(dir))
+    },
+    get(agent) {
+      return agent?.workingDir || null
+    },
+  }
+
   const webServer = {
     register(route) {
       if (!route || typeof route.handler !== 'function' || typeof route.path !== 'string') {
@@ -214,7 +245,9 @@ export function createHostContext({ home }) {
     sessionController,
     sessionTitle,
     approval,
+    workingDirectory,
     workspaceRegistry,
+    appWorkspaces,
     webServer,
     llm,
     agentDefaultModel,
@@ -231,6 +264,40 @@ export function createHostContext({ home }) {
     skillRoot,
     skills,
     saveSession,
+    /** Persist the owning product workspace on the agent (legacy sessions only had a vanguard sub-workspace). */
+    resolveAppWorkspaceId(agent) {
+      if (!agent) return null
+      if (agent.appWorkspaceId && appWorkspaces.get(agent.appWorkspaceId)) return agent.appWorkspaceId
+      const vanguard = workspaces.get(agent.workspaceId)
+      let pathHint = vanguard?.path
+      if (!pathHint) {
+        try { pathHint = agent._workspacePath?.() } catch { /* ignore */ }
+      }
+      const owner = appWorkspaces.ownerForPath(pathHint)
+      if (owner) agent.appWorkspaceId = owner.id
+      return agent.appWorkspaceId || null
+    },
+    deleteSession(sessionId) {
+      if (!sessionId) return false
+      byId.delete(sessionId)
+      try {
+        const file = path.join(sessionsDir, String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')
+        fs.rmSync(file, { force: true })
+      } catch { /* ignore */ }
+      return true
+    },
+    deleteSessionsForWorkspace(appWorkspaceId) {
+      if (!appWorkspaceId) return 0
+      let removed = 0
+      for (const agent of [...byId.values()]) {
+        const owner = context.resolveAppWorkspaceId(agent)
+        if (owner !== appWorkspaceId) continue
+        try { agent.cancel?.() } catch { /* ignore */ }
+        context.deleteSession(agent.id)
+        removed += 1
+      }
+      return removed
+    },
     on,
     emit,
     effect,
@@ -252,7 +319,12 @@ export function createHostContext({ home }) {
           const data = JSON.parse(fs.readFileSync(path.join(sessionsDir, name), 'utf8'))
           if (!data || typeof data.id !== 'string' || typeof data.workspaceId !== 'string') continue
           if (byId.has(data.id)) continue
-          const agent = new Agent(context, { sessionId: data.id, workspaceId: data.workspaceId, title: data.title || 'CTF 会话' })
+          const agent = new Agent(context, {
+            sessionId: data.id,
+            workspaceId: data.workspaceId,
+            title: data.title || 'CTF 会话',
+            appWorkspaceId: data.appWorkspaceId || undefined,
+          })
           agent.restoreSnapshot(data)
           byId.set(agent.id, agent)
         } catch { /* skip corrupted session file */ }
