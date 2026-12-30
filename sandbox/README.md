@@ -12,7 +12,7 @@
 `sandbox/Dockerfile.sandbox` 采用多阶段构建：
 
 - **builder**：`build-essential`、`cmake`、`python3-dev/venv`、GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整的 `/opt/vanguard-venv`。
-- **runtime**：`debian:bookworm-slim`，只拷贝 venv，按定案安装运行期必需包（bash、curl、bubblewrap、util-linux/setpriv、gcc、gdb、radare2、binwalk、tshark、7zip 与 Python 运行库等；不包含 cmake、python3-dev 等构建依赖），并清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。
+- **runtime**：`debian:bookworm-slim`，只拷贝 venv，按定案安装运行期必需包（bash、curl、bubblewrap、util-linux/setpriv、gcc、gdb、radare2、binwalk、tshark、7zip 与 Python 运行库等；不包含 cmake、python3-dev 等 Python 构建依赖），并清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。为满足 250 MiB 目标，额外移除 Unicorn 静态库、重复 Z3 库、Z3 CLI、Python 测试目录、wheel、GCC LTO 前端和 sanitizer 运行库；保留 pip/setuptools 与 `libc6-dev`，因此 `pip check` 和 `gcc` 编译 C 可用。不安装 `zbar-tools`，避免其拖入整个 ImageMagick/HEIF/X11 依赖栈；MCP 的 QR 解码本来走可选的 `zxingcpp`/`pyzbar` Python 库（不在本次 Python 清单中）。
 - Debian bookworm 主仓没有 `radare2` 与 `upx-ucl`。`upx-ucl` 从 `bookworm-backports` 安装；`radare2` 已从 bookworm-backports 索引移除，因此镜像固定下载 Debian Snapshot 中最后一个官方 bookworm-backports 构建（`5.9.4+dfsg-1~bpo12+1`，含 `libradare2-5.0.0t64` 与 `libradare2-common`）并逐个校验 SHA-256。`exiftool` 的实际 Debian 包名是 `libimage-exiftool-perl`。
 - 保留 `ctf`（uid/gid 1000）用户、`/work`、`/opt/vanguard`（运行时挂载工具目录）和 `/etc/wsl.conf`（`automount=false`、`interop=false`、`appendWindowsPath=false`、默认用户 `ctf`）。
 
@@ -125,7 +125,7 @@ bwrap --ro-bind / / --dev /dev --proc /proc
 `.github/workflows/sandbox-rootfs.yml`（ubuntu-latest）执行：
 
 1. 真实构建 `sandbox/Dockerfile.sandbox`；
-2. `VANGUARD_SANDBOX=docker npm run test:sandbox`，缺失后端会直接失败（不允许 SKIPPED）；覆盖 `/work` 可见/可写、宿主盘符不可见、**断网**（`curl` 不通）以及沙盒内 MCP 的 `triage_file` / `misc_png_inspect` / `bin_analyze` 专武调用；
+2. `VANGUARD_SANDBOX=docker npm run test:sandbox`，缺失后端会直接失败（不允许 SKIPPED）；覆盖 `/work` 可见/可写、宿主盘符不可见、**断网**（`curl` 不通）、`gcc` 编译 C、r2/7z 等 CLI、`pip check` 以及沙盒内 MCP 的 `triage_file` / `misc_png_inspect` / `bin_analyze` 专武调用；
 3. 安装 bubblewrap，用真实 `bwrap + setpriv` 跑一遍与 `_wslInvocation` 共用 `buildHostBwrapArgs()` 的隔离/写入/断网测试（含 `NoNewPrivs`、preset 只读、`/run` 隐藏、uid 1000）；
 4. `docker export` + `gzip -9` 生成 `dist/vanguard-rootfs.tar.gz`，校验 ≤ 250 MiB 并输出 SHA-256；
 5. 上传 GitHub Actions Artifact；推送到 `v*` 标签时由 `softprops/action-gh-release` 自动附加到 GitHub Release。
@@ -147,6 +147,9 @@ npm run test:ui:sandbox       # 模拟 WSL2 未启用时的顶部按钮与设置
 - 宿主盘符/密钥目录不可见；
 - 离线容器/命名空间无外网；
 - 沙盒 venv 导入 `dpkt/lief/unicorn/capstone/gmpy2/z3`；
+- `gcc` 编译并运行 C 程序、`r2` 执行、`7z/tshark/gdb/upx/binwalk/exiftool` 存在、`pip check` 无缺依赖；
 - 每题 MCP 能调用 `triage_file` 以及 `misc_png_inspect` / `bin_analyze`。
 
-本机没有 Docker 或 `vanguard-ctf-box` 分发版时，`test:sandbox` 会明确打印 `SKIPPED` 并验证本地回退；Workflow 中显式设置 `VANGUARD_SANDBOX=docker` 时，缺失后端会抛错而不是跳过。真实 WSL2 导入与真实 DeepSeek 模型复测仍需在具备 WSL2/凭据的机器上完成，自动化与 Cloud CI 只验证构建、隔离参数与脚本化流程。
+本地 Windows 没有 Docker 或 `vanguard-ctf-box` 分发版时，`test:sandbox` 会明确打印 `SKIPPED` 并验证本地回退；Workflow 中显式设置 `VANGUARD_SANDBOX=docker` 时，缺失后端会抛错而不是跳过。
+
+2026-12-30 UTC 在 Ubuntu 24.04 构建节点（Docker 29.1.3、Node v22.24.0）上完成等价真实构建与验证：`SANDBOX_SMOKE_PASS`、`BWRAP_PARITY_PASS`；导出 `vanguard-rootfs.tar.gz` 为 **245,254,540 字节（233.9 MiB）**，SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`；内置该 rootfs 的 0.4.0 安装包静默安装后 Electron E2E 通过。该节点没有 buildx，使用 `DOCKER_BUILDKIT=0` 构建同一 Dockerfile，并通过本地 HTTPS 镜像转发绕开宿主透明 HTTP 缓存；云端默认仍为 `deb.debian.org`。当时 GitHub Actions 正受 runner 分配延迟事故影响，云端 run 处于排队状态。真实 Windows/WSL2 首次导入和真实 DeepSeek 模型复测仍未执行，需要具备 WSL2/模型凭据的机器完成。

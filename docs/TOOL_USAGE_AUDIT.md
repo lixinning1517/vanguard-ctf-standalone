@@ -127,11 +127,19 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 
 0.4.0 把 0.3.x 的“本机手建镜像”改为闭环分发：
 
-- `sandbox/Dockerfile.sandbox` 采用 builder/runtime 多阶段构建，最终镜像清理 apt 文档、locale 与全部 `__pycache__`；默认镜像标签 `vanguard-ctf-sandbox:0.4`。
+- `sandbox/Dockerfile.sandbox` 采用 builder/runtime 多阶段构建，最终镜像清理 apt 文档、locale 与全部 `__pycache__`；默认镜像标签 `vanguard-ctf-sandbox:0.4`。runtime 还移除 Unicorn 静态库、重复 Z3 库、Z3 CLI、测试目录、wheel、GCC LTO 前端与 sanitizer 运行库；保留 pip/setuptools 和 `libc6-dev`，验证 `pip check` 与 `gcc` 编译 C 可用。为控制体积，runtime 不安装 `zbar-tools`（其 ImageMagick 依赖栈不在本次清单内）。
 - `.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上真实构建镜像，强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（缺失后端即失败，不允许 SKIPPED），再执行 Linux 真实 `bwrap + setpriv` 对等测试；随后导出 `vanguard-rootfs.tar.gz`（≤ ~250 MiB，附 SHA-256）并上传 Artifact，`v*` tag 时自动发布 GitHub Release。
 - Windows 首次启动自动把随包的 `runtime/vanguard-rootfs.tar.gz` 静默导入为 `vanguard-ctf-box`（`wsl --import ... --version 2`），成功即切换 `mode:'wsl'`；无需 Docker、管理员权限或联网。
 - `detectWslKernelStatus()` 检测 WSL2 内核；未启用时前端顶部/设置页显示一键启用按钮，经 PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"` 完成一次 UAC 安装，重启后自动导入。
 - WSL bwrap 改用 `setpriv` 降权、`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent` 和正确的 `--unshare-net`（仅离线），解决 `--share-net`/无用户命名空间的 `--uid/--gid` 无效问题。
-- 新增本地回归：`test:sandbox-setup`、`test:ui:sandbox`；`test:sandbox` 增加断网、`misc_png_inspect` 与 `bin_analyze` 的沙盒内 MCP 断言；主流程与浏览器 E2E 继续通过。
+- 新增本地回归：`test:sandbox-setup`、`test:ui:sandbox`；`test:sandbox` 增加断网、C 编译、r2/7z/pip check 与 `misc_png_inspect`、`bin_analyze` 的沙盒内断言；主流程与浏览器 E2E 继续通过。
+- bwrap 对等测试改为异步启动子进程，修复 HTTP 夹具与 `spawnSync` 同进程导致的在线可达误报；真实 Ubuntu 24.04 节点上 `BWRAP_PARITY_PASS`。
 
-仍未完成：本机没有 Docker/WSL2，真实 WSL2 导入与在线/离线实操、以及真实 DeepSeek 三题复测仍需在有凭据和 WSL2 的机器上执行；Cloud CI 负责镜像构建、Docker 隔离与 rootfs 产物验证。
+2026-12-30 UTC 在 Ubuntu 24.04 构建节点（Docker 29.1.3、Node v22.24.0）完成等价真实构建：
+
+- `pip check` 无冲突，Dockerfile 内 25 个 Python 发行包全部可导入。
+- `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`；`sudo node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。
+- 最终 rootfs `vanguard-rootfs.tar.gz`：245,254,540 字节（233.9 MiB），SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
+- 0.4.0 安装包：469,046,272 字节（447.3 MB），SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`；静默安装后的 rootfs 哈希匹配，Electron E2E `ELECTRON_V2_PASS`，0 控制台错误。
+
+仍未完成：真实 Windows/WSL2 的 `vanguard-ctf-box` 首次导入与一键开启 UAC 流程未在 Linux 节点执行；真实 DeepSeek 三题复测需要模型凭据。GitHub Actions 当时受官方 runner 分配延迟事故影响，云端 run 仍在排队；workflow 与本机实测使用相同 Dockerfile 和测试。

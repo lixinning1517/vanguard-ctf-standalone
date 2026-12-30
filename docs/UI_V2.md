@@ -220,7 +220,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 
 ### 0.4.0 免 Docker 离线沙盒与云端构建
 
-- **多阶段瘦身镜像**：`sandbox/Dockerfile.sandbox` 分为 builder（build-essential/cmake/python3-dev + GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整 `/opt/vanguard-venv`）和 runtime（只保留运行期工具包、ctf 用户、`/work`、`/opt/vanguard`、`wsl.conf` 与 venv），清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。默认镜像 `vanguard-ctf-sandbox:0.4`。
+- **多阶段瘦身镜像**：`sandbox/Dockerfile.sandbox` 分为 builder（build-essential/cmake/python3-dev + GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整 `/opt/vanguard-venv`）和 runtime（只保留运行期工具包、ctf 用户、`/work`、`/opt/vanguard`、`wsl.conf` 与 venv），清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。runtime 再裁掉 Unicorn 静态库、重复 Z3 库、Z3 CLI、Python 测试目录、wheel、GCC LTO 前端和 sanitizer 运行库，保留 pip/setuptools 与 `libc6-dev` 以支持 `pip check` 和 `gcc` 编译 C；为避免拖入 ImageMagick/HEIF 栈，runtime 不安装 `zbar-tools`。默认镜像 `vanguard-ctf-sandbox:0.4`。
 - `upx-ucl` 从 `bookworm-backports` 安装；`radare2` 已从 backports 索引移除，镜像改为下载 Debian Snapshot 中最后一个官方 bookworm-backports 构建（带固定 SHA-256）；`exiftool` 由 `libimage-exiftool-perl` 提供。
 - **离线 rootfs**：GitHub Actions 真实构建镜像 → Docker 隔离测试 → `docker export | gzip -9` → `dist/vanguard-rootfs.tar.gz`（目标 ≤ ~250 MiB，附 `.sha256`）→ Artifact；`v*` tag 自动发布到 GitHub Release。把 rootfs 放入 `runtime/` 后，`build-portable.ps1` 会把它随 `runtime/` 一并复制进便携版与安装包。
 - **首次启动自动导入**：Windows 上如 WSL2 内核可用、尚无 `vanguard-ctf-box`、`runtime/vanguard-rootfs.tar.gz` 存在且未被 `local`/Docker 配置排除，`SandboxManager.ensureBundledWslImported()` 在后台执行 `wsl.exe --import vanguard-ctf-box "%LOCALAPPDATA%\VanguardCTF\wsl-box" "<rootfs>" --version 2`；成功后立即切到 `mode:'wsl'`，无需管理员权限、联网或用户点击。
@@ -228,9 +228,20 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - **新增接口**：`GET /app/sandbox/status`、`POST /app/sandbox/enable-wsl`、`POST /app/sandbox/import-bundled`；前端应用设置新增「Linux 沙盒」状态段，显示模式、内核/分发版、离线 rootfs、导入进度与错误，并复用同一组操作。
 - **bwrap 真实执行修正**：drvfs work 挂载 `-o rw,uid=1000,gid=1000`；bwrap 先绑定 preset/work 源，再以 `--perms 01777 --tmpfs` 覆盖 `/tmp`、`/run`、`/home/ctf`；`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent`；移除 `--share-net` 和无 `--unshare-user` 的 `--uid/--gid`，仅离线题传 `--unshare-net`，末尾用 `setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs` 降权。
 - **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（无真实后端即失败，不允许 SKIPPED），并运行 Linux 真实 `bwrap + setpriv` 对等测试（`host/mock/bwrap-linux-test.mjs`）。
-- **本地新增验证**：`test:sandbox-setup`（内核输出解析、导入状态机与参数、UAC 命令、`/app/sandbox/*` 接口）、`test:ui:sandbox`（模拟未启用 WSL2 时的顶部按钮/设置页状态与共享 started 状态）、`test:sandbox` 的断网与 MCP 专武（`triage_file` / `misc_png_inspect` / `bin_analyze`）断言、`test:lifecycle` 等既有回归。
+- **本地新增验证**：`test:sandbox-setup`（内核输出解析、导入状态机与参数、UAC 命令、`/app/sandbox/*` 接口）、`test:ui:sandbox`（模拟未启用 WSL2 时的顶部按钮/设置页状态与共享 started 状态）、`test:sandbox` 的断网、C 编译、r2/7z/pip check 与 MCP 专武（`triage_file` / `misc_png_inspect` / `bin_analyze`）断言、`test:lifecycle` 等既有回归。
 
-> 本机仍无 Docker 与 WSL2 分发版；0.4.0 的镜像/rootfs 构建结果、rootfs 大小与 SHA-256 以 GitHub Actions run 的实际记录为准，完成后再在此处补充。真实 WSL2 导入与真实 DeepSeek 三题复测仍需在具备 WSL2 和模型凭据的机器上执行。
+**0.4.0 验收记录（本机 Ubuntu 24.04 构建节点，2026-12-30 UTC）**
+
+- 构建环境：Ubuntu 24.04.5、Docker 29.1.3、Node v22.24.0。VM 的 Docker 未装 buildx，使用 `DOCKER_BUILDKIT=0` 执行同一多阶段 Dockerfile；构建通过 `--network host --build-arg APT_MIRROR=<本地 HTTPS 转发>` 绕开该 VM 的透明 HTTP 缓存，Dockerfile/CI 默认仍使用 `deb.debian.org`。
+- `pip check`：`No broken requirements found.`；Dockerfile 中 25 个 Python 发行包全部可导入。
+- `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`。覆盖 `/work` 同步、离线 `curl 1.1.1.1` 被阻断、`gcc` 编译运行 C、`r2` 执行、`7z/tshark/gdb/upx/binwalk/exiftool` 存在、`pip check`，以及沙盒内 MCP `triage_file` / `misc_png_inspect` / `bin_analyze`。
+- `sudo env "PATH=$PATH" node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。覆盖 uid/gid 1000、`HOME=/tmp`、`DSH_HOME`、`/run` 隐藏、preset 只读、`NoNewPrivs`、离线断网与在线访问宿主 loopback。测试的 HTTP 夹具在同一 Node 进程内，故 bwrap 改为异步子进程，避免 `spawnSync` 阻塞事件循环。
+- 离线 rootfs：`vanguard-rootfs.tar.gz` 为 **245,254,540 字节（233.9 MiB）**，低于 250 MiB；SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
+- 安装包：`dist\VanguardCTF-Setup-0.4.0.exe` 为 **469,046,272 字节（447.3 MB）**，SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`。静默安装 `/S /DIR=<临时目录> /NOSHORTCUT` 退出码 0；安装目录中的 rootfs 哈希与上文一致，`package.json` 版本为 0.4.0。
+- 安装后的 `VanguardCTF.exe` 以 `VANGUARD_SANDBOX=local` 运行 Electron E2E：`ELECTRON_V2_PASS`，创建/打开真实工作空间、题目卡片与 legacy 工作台正常，0 控制台错误。
+- GitHub Actions 在本次验证时受官方 “Run start delays for Actions runners” 事故影响（run 52846234435 排队未启动），所以以上镜像/rootfs/安装包由等价的 Ubuntu 24.04 构建节点产出；同一 Dockerfile、Docker 真实隔离测试和 bwrap 对等测试已全部通过，workflow 保留供事故恢复后重跑并产出云端 Artifact。
+
+仍未验证：真实 Windows/WSL2 对 `vanguard-ctf-box` 的首次导入与一键开启 UAC 流程（当前仅有状态机/接口/UI 桩测试）；真实 DeepSeek 三题复测仍需模型凭据。
 
 ### 关于测试数据
 
