@@ -141,5 +141,6 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 - `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`；`sudo node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。
 - 最终 rootfs `vanguard-rootfs.tar.gz`：245,254,540 字节（233.9 MiB），SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
 - 0.4.0 安装包：469,046,272 字节（447.3 MB），SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`；静默安装后的 rootfs 哈希匹配，Electron E2E `ELECTRON_V2_PASS`，0 控制台错误。
+- 本机 Windows 实际状态为 `wsl_not_installed`、无分发版、rootfs 已识别；安装版以默认 `auto` 模式运行的 Electron E2E 通过，真实显示一键开启入口且不触发导入。
 
 仍未完成：真实 Windows/WSL2 的 `vanguard-ctf-box` 首次导入与一键开启 UAC 流程未在 Linux 节点执行；真实 DeepSeek 三题复测需要模型凭据。GitHub Actions 当时受官方 runner 分配延迟事故影响，云端 run 仍在排队；workflow 与本机实测使用相同 Dockerfile 和测试。

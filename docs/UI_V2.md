@@ -239,6 +239,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - 离线 rootfs：`vanguard-rootfs.tar.gz` 为 **245,254,540 字节（233.9 MiB）**，低于 250 MiB；SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
 - 安装包：`dist\VanguardCTF-Setup-0.4.0.exe` 为 **469,046,272 字节（447.3 MB）**，SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`。静默安装 `/S /DIR=<临时目录> /NOSHORTCUT` 退出码 0；安装目录中的 rootfs 哈希与上文一致，`package.json` 版本为 0.4.0。
 - 安装后的 `VanguardCTF.exe` 以 `VANGUARD_SANDBOX=local` 运行 Electron E2E：`ELECTRON_V2_PASS`，创建/打开真实工作空间、题目卡片与 legacy 工作台正常，0 控制台错误。
+- 本机 Windows 实际探测为 `wsl_not_installed`、无分发版、rootfs 已识别；安装版以默认 `auto` 模式再运行一次 Electron E2E 仍为 `ELECTRON_V2_PASS`，顶部显示「Windows 内置 Linux 沙盒尚未启用」与「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮，0 控制台错误且未触发导入。
 - GitHub Actions 在本次验证时受官方 “Run start delays for Actions runners” 事故影响（run 52846234435 排队未启动），所以以上镜像/rootfs/安装包由等价的 Ubuntu 24.04 构建节点产出；同一 Dockerfile、Docker 真实隔离测试和 bwrap 对等测试已全部通过，workflow 保留供事故恢复后重跑并产出云端 Artifact。
 
 仍未验证：真实 Windows/WSL2 对 `vanguard-ctf-box` 的首次导入与一键开启 UAC 流程（当前仅有状态机/接口/UI 桩测试）；真实 DeepSeek 三题复测仍需模型凭据。
