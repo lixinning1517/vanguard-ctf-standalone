@@ -221,7 +221,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 ### 0.4.0 免 Docker 离线沙盒与云端构建
 
 - **多阶段瘦身镜像**：`sandbox/Dockerfile.sandbox` 分为 builder（build-essential/cmake/python3-dev + GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整 `/opt/vanguard-venv`）和 runtime（只保留运行期工具包、ctf 用户、`/work`、`/opt/vanguard`、`wsl.conf` 与 venv），清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。默认镜像 `vanguard-ctf-sandbox:0.4`。
-- Debian bookworm 主仓没有 `radare2`/`upx-ucl`，镜像从 `bookworm-backports` 安装这两个工具；`exiftool` 由 `libimage-exiftool-perl` 提供。
+- `upx-ucl` 从 `bookworm-backports` 安装；`radare2` 已从 backports 索引移除，镜像改为下载 Debian Snapshot 中最后一个官方 bookworm-backports 构建（带固定 SHA-256）；`exiftool` 由 `libimage-exiftool-perl` 提供。
 - **离线 rootfs**：GitHub Actions 真实构建镜像 → Docker 隔离测试 → `docker export | gzip -9` → `dist/vanguard-rootfs.tar.gz`（目标 ≤ ~250 MiB，附 `.sha256`）→ Artifact；`v*` tag 自动发布到 GitHub Release。把 rootfs 放入 `runtime/` 后，`build-portable.ps1` 会把它随 `runtime/` 一并复制进便携版与安装包。
 - **首次启动自动导入**：Windows 上如 WSL2 内核可用、尚无 `vanguard-ctf-box`、`runtime/vanguard-rootfs.tar.gz` 存在且未被 `local`/Docker 配置排除，`SandboxManager.ensureBundledWslImported()` 在后台执行 `wsl.exe --import vanguard-ctf-box "%LOCALAPPDATA%\VanguardCTF\wsl-box" "<rootfs>" --version 2`；成功后立即切到 `mode:'wsl'`，无需管理员权限、联网或用户点击。
 - **WSL2 内核检测与一键启用**：`detectWslKernelStatus()` 解析中英文 `wsl --version`/`--status` 输出；若 Windows 尚未启用 WSL2 内核，前端顶部/设置页显示「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮，调用 `POST /app/sandbox/enable-wsl` → PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"`（仅一次 UAC）。

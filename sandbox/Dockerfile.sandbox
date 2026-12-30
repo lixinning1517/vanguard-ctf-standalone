@@ -7,12 +7,20 @@
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS builder
 
+# Optional mirror override for networks where deb.debian.org is proxied or
+# inconsistent, e.g. --build-arg APT_MIRROR=mirrors.aliyun.com. The default
+# keeps the upstream mirror used by the release CI.
+ARG APT_MIRROR=deb.debian.org
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake \
       python3 python3-dev python3-venv \
       libgmp-dev libmpfr-dev libmpc-dev libssl-dev libffi-dev \
@@ -30,6 +38,8 @@ RUN python3 -m venv /opt/vanguard-venv \
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
 
+ARG APT_MIRROR=deb.debian.org
+
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -37,23 +47,72 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/vanguard-venv/bin:${PATH}"
 
-RUN printf 'deb http://deb.debian.org/debian bookworm-backports main\n' \
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && printf 'deb http://%s/debian bookworm-backports main\n' "${APT_MIRROR}" \
       > /etc/apt/sources.list.d/backports.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
       bash ca-certificates curl file jq procps psmisc tini util-linux bubblewrap \
       socat netcat-openbsd gcc gdb patchelf binutils binwalk foremost \
-      tshark sqlite3 7zip unzip xz-utils bzip2 zstd qpdf libimage-exiftool-perl zbar-tools pngcheck \
-      xxd bc python3 libgmp10 libmpfr6 libmpc3 \
-    && apt-get install -y --no-install-recommends -t bookworm-backports radare2 upx-ucl \
+      tshark sqlite3 7zip unzip xz-utils bzip2 zstd qpdf libimage-exiftool-perl pngcheck \
+      xxd bc python3 libc6-dev libgmp10 libmpfr6 libmpc3 libcapstone4 libzip4 \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends -t bookworm-backports upx-ucl \
     && rm -f /etc/apt/sources.list.d/backports.list \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
               /usr/share/doc/* /usr/share/man/* /usr/share/locale/*
 
+# bookworm-backports no longer carries radare2. Install Debian's last official
+# bookworm-backports build (5.9.4~bpo12+1) from the snapshot archive, with
+# pinned SHA-256 hashes, so local and cloud builds are reproducible.
+RUN set -eux; \
+    mkdir -p /tmp/r2debs; cd /tmp/r2debs; \
+    base='https://snapshot.debian.org/archive/debian/20240824T143345Z/pool/main/r/radare2'; \
+    curl -fsSL --retry 5 --retry-delay 2 -o libradare2-common.deb "$base/libradare2-common_5.9.4%2Bdfsg-1%7Ebpo12%2B1_all.deb"; \
+    curl -fsSL --retry 5 --retry-delay 2 -o libradare2-5.0.0t64.deb "$base/libradare2-5.0.0t64_5.9.4%2Bdfsg-1%7Ebpo12%2B1_amd64.deb"; \
+    curl -fsSL --retry 5 --retry-delay 2 -o radare2.deb "$base/radare2_5.9.4%2Bdfsg-1%7Ebpo12%2B1_amd64.deb"; \
+    printf '%s  %s\n' \
+      '72e157fc7897c8149eef16d59bcf0a5431a4ad48e1eb7ac780f6828dc0245522' 'libradare2-common.deb' \
+      'fa4dd14a06b311474dc549b593d89890250d3f663cdfe1b92ac60f78e1c18605' 'libradare2-5.0.0t64.deb' \
+      '68661ac2441e3e4f541c0e680aa4abb7fe7aac31bdcda082a723d7f7876dad0d' 'radare2.deb' \
+      | sha256sum -c -; \
+    dpkg -i ./libradare2-common.deb ./libradare2-5.0.0t64.deb ./radare2.deb; \
+    r2 -v >/dev/null 2>&1; \
+    rm -rf /tmp/r2debs
+
 COPY --from=builder /opt/vanguard-venv /opt/vanguard-venv
 
+# Keep the offline rootfs under the 250 MiB target without dropping the
+# required Python packages: drop non-runtime static archives/duplicate Z3
+# libraries, test suites and pip's wheel builder; strip safe extension modules
+# (never *.libs/*, where OpenBLAS must keep its original ELF layout). gcc can
+# still compile and link C normally; only the unused LTO frontends and sanitizer
+# runtimes are removed.
+RUN set -eux; \
+    sp=/opt/vanguard-venv/lib/python3.11/site-packages; \
+    rm -f "$sp/unicorn/lib/libunicorn.a"; \
+    rm -f "$sp/z3/lib/libz3.so.5.5"; \
+    rm -f /opt/vanguard-venv/bin/z3; \
+    find "$sp" -type d -name tests -prune -exec rm -rf {} +; \
+    rm -rf "$sp/wheel" "$sp"/wheel-*.dist-info; \
+    find "$sp" -type f \( -name '*.so' -o -name '*.so.*' \) ! -path '*.libs/*' \
+      -exec strip --strip-unneeded {} + 2>/dev/null || true; \
+    rm -f /usr/lib/gcc/x86_64-linux-gnu/12/lto1 \
+      /usr/lib/gcc/x86_64-linux-gnu/12/lto-wrapper \
+      /usr/bin/x86_64-linux-gnu-lto-dump-12; \
+    rm -f /usr/lib/gcc/x86_64-linux-gnu/12/libasan* \
+      /usr/lib/gcc/x86_64-linux-gnu/12/libtsan* \
+      /usr/lib/gcc/x86_64-linux-gnu/12/libubsan* \
+      /usr/lib/gcc/x86_64-linux-gnu/12/liblsan*; \
+    rm -f /usr/lib/x86_64-linux-gnu/libasan.so.8* \
+      /usr/lib/x86_64-linux-gnu/libtsan.so.2* \
+      /usr/lib/x86_64-linux-gnu/libubsan.so.1* \
+      /usr/lib/x86_64-linux-gnu/liblsan.so.0*; \
+    rm -rf /usr/share/perl/5.36.0/pod
+
 # WSL imports lose Docker ENV; make the venv Python the default in login shells.
-RUN printf 'export PATH="/opt/vanguard-venv/bin:$PATH"\nexport PYTHONDONTWRITEBYTECODE=1\nexport PYTHONUNBUFFERED=1\n' \
+RUN printf 'export PATH="/opt/vanguard-venv/bin:$PATH"\nexport PYTHONDONTWRITEBYTECODE=1\nexport PYTHONUNBUFFERED=1\nexport LANG="C.UTF-8"\nexport LC_ALL="C.UTF-8"\nexport TERM="${TERM:-xterm}"\n' \
       > /etc/profile.d/00-vanguard-venv.sh \
     && chmod 0644 /etc/profile.d/00-vanguard-venv.sh \
     && groupadd -g 1000 ctf \
@@ -66,6 +125,10 @@ RUN find / -xdev -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null 
 
 # If exported to a WSL rootfs, never auto-mount the host C:/D: drives.
 RUN printf "[automount]\nenabled = false\nmountFsTab = false\n[interop]\nenabled = false\nappendWindowsPath = false\n[user]\ndefault = ctf\n" > /etc/wsl.conf
+
+# Debian's 7zip package ships only /usr/bin/7zz; ctfkit and the toolchain
+# expect the traditional 7z command name.
+RUN ln -sf /usr/bin/7zz /usr/bin/7z
 
 USER ctf
 WORKDIR /work

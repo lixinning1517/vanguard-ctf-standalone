@@ -133,6 +133,17 @@ try {
     assert(net.code === 0 && net.stdout.includes('NET_BLOCKED') && !net.stdout.includes('NET_LEAK'), 'offline sandbox still has network access: ' + (net.stderr || net.stdout).slice(0, 400))
     const deps = await manager.execBash(challenge, '/opt/vanguard-venv/bin/python3 -I -c "import dpkt, scapy, lief, pefile, elftools, capstone, unicorn, keystone, pwn, z3, gmpy2, sympy, numpy, Crypto, cryptography, py7zr, rarfile, oletools, pdfplumber, PIL, qrcode, png, requests, httpx, yaml; print(\'SANDBOX_DEPS_OK\')"', { allowNetwork: false, timeoutMs: 60000 })
     assert(deps.code === 0 && deps.stdout.includes('SANDBOX_DEPS_OK'), 'sandbox venv missing CTF deps: ' + (deps.stderr || deps.stdout).slice(0, 400))
+    const toolchain = await manager.execBash(challenge, [
+      'printf \'#include <stdio.h>\\nint main(){puts("C_BUILD_OK");return 0;}\\n\' > /work/分析/test.c',
+      'gcc /work/分析/test.c -o /work/分析/test_c && /work/分析/test_c',
+      'HOME=/tmp r2 -q -c "?e R2_OK;q" /bin/ls',
+      'for t in 7z tshark gdb upx binwalk exiftool; do command -v "$t" >/dev/null || exit 9; done',
+      '/opt/vanguard-venv/bin/pip check --disable-pip-version-check',
+      'echo __TOOLCHAIN_DONE__',
+    ].join(' && '), { allowNetwork: false, timeoutMs: 120000 })
+    assert(toolchain.code === 0 && toolchain.stdout.includes('C_BUILD_OK')
+      && toolchain.stdout.includes('R2_OK') && toolchain.stdout.includes('__TOOLCHAIN_DONE__'),
+      'sandbox C toolchain / r2 / CLI tools / pip check failed: ' + (toolchain.stderr || toolchain.stdout).slice(0, 700))
     if (manager.describe().mode === 'wsl') {
       const homeChecks = await manager.execBash(challenge, 'test -w "$HOME" && echo HOME_WRITABLE; echo home-ok > ~/home-write-test && cat ~/home-write-test; mkdir -p "$DSH_HOME" && echo dsh-ok > "$DSH_HOME/probe" && cat "$DSH_HOME/probe"; if ls /run/vg-* >/dev/null 2>&1; then echo RUN_LEAK; fi; echo __WSL_031_DONE__', { allowNetwork: false, timeoutMs: 30000 })
       assert(homeChecks.code === 0 && homeChecks.stdout.includes('HOME_WRITABLE') && homeChecks.stdout.includes('home-ok') && homeChecks.stdout.includes('dsh-ok') && !homeChecks.stdout.includes('RUN_LEAK'), 'WSL uid-1000 home/DSH_HOME or /run isolation check failed: ' + (homeChecks.stderr || homeChecks.stdout).slice(0, 400))

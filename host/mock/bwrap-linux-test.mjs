@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { buildHostBwrapArgs } from '../sandbox.mjs'
 
 function assert(condition, message) {
@@ -37,12 +37,28 @@ const presetDir = path.join(temp, 'preset')
 const sentinel = '/run/vg-parity-sentinel'
 let server = null
 
+// The online HTTP fixture lives in this Node process, so bwrap must run
+// asynchronously; spawnSync would block the event loop and starve the server.
 function runBwrap(args, timeoutMs = 60000) {
-  return spawnSync(args[0], args.slice(1), {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    windowsHide: true,
-    env: process.env,
+  return new Promise((resolve) => {
+    const child = spawn(args[0], args.slice(1), { windowsHide: true, env: process.env })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ stdout, stderr, ...result })
+    }
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* ignore */ }
+      finish({ status: null, error: new Error(`bwrap timed out after ${timeoutMs}ms`) })
+    }, timeoutMs)
+    child.stdout.on('data', chunk => { stdout += String(chunk) })
+    child.stderr.on('data', chunk => { stderr += String(chunk) })
+    child.on('error', error => finish({ status: null, error }))
+    child.on('close', code => finish({ status: code ?? -1 }))
   })
 }
 
@@ -99,8 +115,8 @@ try {
   })
   assert(offlineArgs.includes('/usr/bin/setpriv') && offlineArgs.includes('--die-with-parent'), 'argv missing setpriv/die-with-parent')
   assert(!offlineArgs.includes('--share-net') && !offlineArgs.includes('--uid') && !offlineArgs.includes('--gid'), 'argv contains invalid legacy flags')
-  const offline = runBwrap(offlineArgs)
-  assert(offline.status === 0, 'offline bwrap failed: ' + String(offline.stderr || offline.stdout).slice(0, 800))
+  const offline = await runBwrap(offlineArgs)
+  assert(offline.status === 0, 'offline bwrap failed: ' + String(offline.error || offline.stderr || offline.stdout).slice(0, 800))
   const out = String(offline.stdout || '')
   for (const marker of [
     'UID=1000', 'GID=1000', 'USER=ctf', 'HOME=/tmp', 'DSH_HOME=/tmp/vanguard-home',
@@ -120,8 +136,8 @@ try {
     allowNetwork: true,
     shell: 'bash',
   })
-  const online = runBwrap(onlineArgs)
-  assert(online.status === 0, 'online bwrap failed: ' + String(online.stderr || online.stdout).slice(0, 800))
+  const online = await runBwrap(onlineArgs)
+  assert(online.status === 0, 'online bwrap failed: ' + String(online.error || online.stderr || online.stdout).slice(0, 800))
   assert(String(online.stdout || '').includes('__NET_ONLINE_OK__'), 'online bwrap could not reach the host loopback server: ' + String(online.stderr || online.stdout).slice(0, 800))
 
   console.log('BWRAP_PARITY_PASS')

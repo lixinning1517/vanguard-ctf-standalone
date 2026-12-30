@@ -13,7 +13,7 @@
 
 - **builder**：`build-essential`、`cmake`、`python3-dev/venv`、GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整的 `/opt/vanguard-venv`。
 - **runtime**：`debian:bookworm-slim`，只拷贝 venv，按定案安装运行期必需包（bash、curl、bubblewrap、util-linux/setpriv、gcc、gdb、radare2、binwalk、tshark、7zip 与 Python 运行库等；不包含 cmake、python3-dev 等构建依赖），并清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。
-- Debian bookworm 主仓没有 `radare2` 与 `upx-ucl`，这两个工具从 `bookworm-backports` 安装；`exiftool` 的实际 Debian 包名是 `libimage-exiftool-perl`。
+- Debian bookworm 主仓没有 `radare2` 与 `upx-ucl`。`upx-ucl` 从 `bookworm-backports` 安装；`radare2` 已从 bookworm-backports 索引移除，因此镜像固定下载 Debian Snapshot 中最后一个官方 bookworm-backports 构建（`5.9.4+dfsg-1~bpo12+1`，含 `libradare2-5.0.0t64` 与 `libradare2-common`）并逐个校验 SHA-256。`exiftool` 的实际 Debian 包名是 `libimage-exiftool-perl`。
 - 保留 `ctf`（uid/gid 1000）用户、`/work`、`/opt/vanguard`（运行时挂载工具目录）和 `/etc/wsl.conf`（`automount=false`、`interop=false`、`appendWindowsPath=false`、默认用户 `ctf`）。
 
 Cloud CI 用真实镜像执行隔离测试后，以 `docker export | gzip -9` 生成 **`vanguard-rootfs.tar.gz`**（目标 ≤ ~250 MiB，并附 SHA-256）。把该文件放进应用的 `runtime/`（便携版与安装包会一并打包）：
@@ -76,6 +76,8 @@ wsl.exe --import vanguard-ctf-box "$env:LOCALAPPDATA\VanguardCTF\wsl-box" "<bund
 ```powershell
 docker build -t vanguard-ctf-sandbox:0.4 -f sandbox\Dockerfile.sandbox sandbox\
 ```
+
+若本机网络对 `deb.debian.org` 有代理或镜像同步异常，可追加 `--build-arg APT_MIRROR=mirrors.aliyun.com`（或其它 Debian 镜像域名）重试；默认值仍是 `deb.debian.org`，不影响发布 CI。
 
 每道题首次使用时启动一个 `vg_solver_<hash>` 容器：
 

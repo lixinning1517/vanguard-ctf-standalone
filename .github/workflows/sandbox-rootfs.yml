@@ -82,7 +82,7 @@ jobs:
           docker rm "$cid" >/dev/null
           trap - EXIT
           ls -lh dist/vanguard-rootfs.tar.gz
-          sha256sum dist/vanguard-rootfs.tar.gz | tee dist/vanguard-rootfs.tar.gz.sha256
+          (cd dist && sha256sum vanguard-rootfs.tar.gz | tee vanguard-rootfs.tar.gz.sha256)
           size="$(stat -c%s dist/vanguard-rootfs.tar.gz)"
           max="${ROOTFS_MAX_BYTES}"
           printf 'rootfs size: %s bytes (%.1f MiB), limit %s bytes (250 MiB)\n' "$size" "$(awk -v n="$size" 'BEGIN { print n/1048576 }')" "$max"
