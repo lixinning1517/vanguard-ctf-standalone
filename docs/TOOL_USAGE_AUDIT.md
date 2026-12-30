@@ -122,3 +122,16 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 
 - 本机没有 Docker 镜像或 `vanguard-ctf-box` 分发版，因此 0.3.1 的真实沙盒隔离（包括 WSL uid 1000 写入、`/run` 隐藏和 `DSH_HOME`）尚未实跑；仍需在有后端的机器上构建并执行 `npm run test:sandbox`。
 - 0.3.1 尚未用真实 DeepSeek 复测三题；0.3.0/0.3.1 的自动化只验证逻辑、参数和脚本化模型流程，不替代真实模型行为测试。
+
+## 9. 0.4.0 免 Docker 闭环（云端构建 → 离线 rootfs → 自动导入）
+
+0.4.0 把 0.3.x 的“本机手建镜像”改为闭环分发：
+
+- `sandbox/Dockerfile.sandbox` 采用 builder/runtime 多阶段构建，最终镜像清理 apt 文档、locale 与全部 `__pycache__`；默认镜像标签 `vanguard-ctf-sandbox:0.4`。
+- `.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上真实构建镜像，强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（缺失后端即失败，不允许 SKIPPED），再执行 Linux 真实 `bwrap + setpriv` 对等测试；随后导出 `vanguard-rootfs.tar.gz`（≤ ~250 MiB，附 SHA-256）并上传 Artifact，`v*` tag 时自动发布 GitHub Release。
+- Windows 首次启动自动把随包的 `runtime/vanguard-rootfs.tar.gz` 静默导入为 `vanguard-ctf-box`（`wsl --import ... --version 2`），成功即切换 `mode:'wsl'`；无需 Docker、管理员权限或联网。
+- `detectWslKernelStatus()` 检测 WSL2 内核；未启用时前端顶部/设置页显示一键启用按钮，经 PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"` 完成一次 UAC 安装，重启后自动导入。
+- WSL bwrap 改用 `setpriv` 降权、`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent` 和正确的 `--unshare-net`（仅离线），解决 `--share-net`/无用户命名空间的 `--uid/--gid` 无效问题。
+- 新增本地回归：`test:sandbox-setup`、`test:ui:sandbox`；`test:sandbox` 增加断网、`misc_png_inspect` 与 `bin_analyze` 的沙盒内 MCP 断言；主流程与浏览器 E2E 继续通过。
+
+仍未完成：本机没有 Docker/WSL2，真实 WSL2 导入与在线/离线实操、以及真实 DeepSeek 三题复测仍需在有凭据和 WSL2 的机器上执行；Cloud CI 负责镜像构建、Docker 隔离与 rootfs 产物验证。

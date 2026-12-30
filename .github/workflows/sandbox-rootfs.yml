@@ -31,7 +31,7 @@ permissions:
   contents: write
 
 env:
-  VANGUARD_SANDBOX_IMAGE: vanguard-ctf-sandbox:0.3
+  VANGUARD_SANDBOX_IMAGE: vanguard-ctf-sandbox:0.4
   ROOTFS_MAX_BYTES: "262144000"
 
 jobs:
@@ -53,6 +53,9 @@ jobs:
           docker build --progress=plain \
             -t "$VANGUARD_SANDBOX_IMAGE" \
             -f sandbox/Dockerfile.sandbox sandbox/
+
+      - name: Verify bundled Python dependency closure
+        run: docker run --rm "$VANGUARD_SANDBOX_IMAGE" /opt/vanguard-venv/bin/pip check
 
       - name: Docker real-isolation test (no SKIPPED allowed)
         env:

@@ -1,10 +1,12 @@
-# Vanguard CTF 0.3.x — 工作空间、题目与独立会话工作台
+# Vanguard CTF 0.4.x — 工作空间、题目与独立会话工作台
 
 > **0.2.1**：移除解题 Agent 的默认每轮步数上限。默认情况下 Agent 会持续运行到模型自行结束、用户暂停/停止或模型异常；`VANGUARD_MAX_STEPS` 仅作为开发/测试可选的显式护栏，未设置时不限步。
 
 > **0.3.0**：增加工具使用增强（启动环境实况探针、MCP 相对路径解析与错误提示、Router 名称/技能对齐、独立解题人设与提示词、0 步自动预分诊、停滞唤醒）和可选 Linux 执行沙盒（Docker / WSL2+bwrap，失败时本地回退）。详见 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md) 与 [../sandbox/README.md](../sandbox/README.md)。
 
 > **0.3.1**：修复 WSL2 沙盒 `/work` 的 uid/gid 与 `/run`、`/home/ctf` 隔离，设置可写 `DSH_HOME`；Dockerfile 加入 `cmake`；增加单题沙盒回收（删除/暂停/冻结/归档/solved 收尾空闲）；solver 离线时禁用并隐藏 `web_fetch`，联网时在代码层硬拦截通用搜索引擎及重定向；自动解包后刷新路由、停滞参考卡和首轮载荷提示。
+
+> **0.4.0**：多阶段瘦身沙盒镜像；Cloud CI 构建并导出离线 `vanguard-rootfs.tar.gz`；Windows 首次启动自动静默导入 WSL2；新增 WSL2 内核检测、一键开启（UAC）与 `/app/sandbox/*` 接口；前端顶部/设置页显示 Linux 沙盒状态与首次运行入口。详见 [../sandbox/README.md](../sandbox/README.md)。
 
 本次升级保留独立宿主、Agent 运行时、Electron 外壳和 vanguard 高级能力，新增了产品级的工作空间层与一套 React + TypeScript + Vite 桌面工作台。旧工作台仍可通过 `/legacy` 或「高级工作台」入口打开。
 
@@ -141,10 +143,12 @@ npm run test:no-limit
 npm run test:tools
 npm run test:sandbox
 npm run test:lifecycle
+npm run test:sandbox-setup
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
 npm run test:ui:nomodel
+npm run test:ui:sandbox
 npm run test:electron:v2
 npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 ```
@@ -213,6 +217,20 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - `host/mock/sandbox-lifecycle-test.mjs`（`npm run test:lifecycle` → `SANDBOX_LIFECYCLE_PASS`）：真实 MCP 解包一个带 PE 载荷的 ZIP，断言 `unpackedFiles`、路由切换、`stallGuidance` 与首轮提示中的 `分析/unpack/shell.exe`；校验 8 文件上限、按类型选择载荷与回退；用假 `fetch` 断言所有指定搜索引擎（含子域）在零网络请求下被拒绝，重定向到 Baidu 在发出第二跳前被拒绝，合法 URL 与形似域名不被误伤；断言离线静态题移除并拒绝 `web_fetch`；用 fake LLM 调 `ctf_report_flag` + 收尾轮次，断言 solved 空闲后回收，随后验证暂停、冻结、归档、删除均触发回收且删除前已释放目录。
 - `host/mock/sandbox-smoke-test.mjs`：新增 WSL work 挂载选项、`/run`、`/home/ctf`、`DSH_HOME`、绑定顺序与 Dockerfile `cmake` 断言。
 - `npm run test:sandbox` 仍因本机无 Docker/WSL2 后端而将真实隔离检查标为 `SKIPPED`；**尚未实际构建 0.3.1 镜像或导入 WSL rootfs，也未用真实 DeepSeek 复测**，这些仍需在有后端的机器上完成。
+
+### 0.4.0 免 Docker 离线沙盒与云端构建
+
+- **多阶段瘦身镜像**：`sandbox/Dockerfile.sandbox` 分为 builder（build-essential/cmake/python3-dev + GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整 `/opt/vanguard-venv`）和 runtime（只保留运行期工具包、ctf 用户、`/work`、`/opt/vanguard`、`wsl.conf` 与 venv），清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。默认镜像 `vanguard-ctf-sandbox:0.4`。
+- Debian bookworm 主仓没有 `radare2`/`upx-ucl`，镜像从 `bookworm-backports` 安装这两个工具；`exiftool` 由 `libimage-exiftool-perl` 提供。
+- **离线 rootfs**：GitHub Actions 真实构建镜像 → Docker 隔离测试 → `docker export | gzip -9` → `dist/vanguard-rootfs.tar.gz`（目标 ≤ ~250 MiB，附 `.sha256`）→ Artifact；`v*` tag 自动发布到 GitHub Release。把 rootfs 放入 `runtime/` 后，`build-portable.ps1` 会把它随 `runtime/` 一并复制进便携版与安装包。
+- **首次启动自动导入**：Windows 上如 WSL2 内核可用、尚无 `vanguard-ctf-box`、`runtime/vanguard-rootfs.tar.gz` 存在且未被 `local`/Docker 配置排除，`SandboxManager.ensureBundledWslImported()` 在后台执行 `wsl.exe --import vanguard-ctf-box "%LOCALAPPDATA%\VanguardCTF\wsl-box" "<rootfs>" --version 2`；成功后立即切到 `mode:'wsl'`，无需管理员权限、联网或用户点击。
+- **WSL2 内核检测与一键启用**：`detectWslKernelStatus()` 解析中英文 `wsl --version`/`--status` 输出；若 Windows 尚未启用 WSL2 内核，前端顶部/设置页显示「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮，调用 `POST /app/sandbox/enable-wsl` → PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"`（仅一次 UAC）。
+- **新增接口**：`GET /app/sandbox/status`、`POST /app/sandbox/enable-wsl`、`POST /app/sandbox/import-bundled`；前端应用设置新增「Linux 沙盒」状态段，显示模式、内核/分发版、离线 rootfs、导入进度与错误，并复用同一组操作。
+- **bwrap 真实执行修正**：drvfs work 挂载 `-o rw,uid=1000,gid=1000`；bwrap 先绑定 preset/work 源，再以 `--perms 01777 --tmpfs` 覆盖 `/tmp`、`/run`、`/home/ctf`；`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent`；移除 `--share-net` 和无 `--unshare-user` 的 `--uid/--gid`，仅离线题传 `--unshare-net`，末尾用 `setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs` 降权。
+- **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（无真实后端即失败，不允许 SKIPPED），并运行 Linux 真实 `bwrap + setpriv` 对等测试（`host/mock/bwrap-linux-test.mjs`）。
+- **本地新增验证**：`test:sandbox-setup`（内核输出解析、导入状态机与参数、UAC 命令、`/app/sandbox/*` 接口）、`test:ui:sandbox`（模拟未启用 WSL2 时的顶部按钮/设置页状态与共享 started 状态）、`test:sandbox` 的断网与 MCP 专武（`triage_file` / `misc_png_inspect` / `bin_analyze`）断言、`test:lifecycle` 等既有回归。
+
+> 本机仍无 Docker 与 WSL2 分发版；0.4.0 的镜像/rootfs 构建结果、rootfs 大小与 SHA-256 以 GitHub Actions run 的实际记录为准，完成后再在此处补充。真实 WSL2 导入与真实 DeepSeek 三题复测仍需在具备 WSL2 和模型凭据的机器上执行。
 
 ### 关于测试数据
 

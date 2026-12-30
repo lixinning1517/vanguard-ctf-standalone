@@ -1,89 +1,150 @@
-# Vanguard CTF Linux 执行沙盒（0.3.1）
+# Vanguard CTF Linux 执行沙盒（0.4.0）
 
-0.3.0 给独立宿主的**解题执行面**增加了可选的 Linux 沙盒：
+0.4.0 给独立宿主提供**免 Docker 开箱即用**的 Linux 执行面：
 
-- `bash` 工具在沙盒 `/work` 中执行（Docker 容器，或 WSL2 专属发行版 + bubblewrap）。
-- 解题会话的 `vanguard_ctf_*` MCP 工具由**同一道题对应的沙盒内**独立 MCP 进程提供（`/opt/vanguard-venv/bin/python3 -I /opt/vanguard/tools/vanguard_mcp.py`），与 bash 共享 `/work` 文件系统。
-- 控制面保持原样：Electron、Web UI、`host/server.mjs`、控制器、AES-256-GCM 凭据库（`.ctf/secrets`）和 LLM 调用仍在 Windows 宿主进程里。
+- `bash` 在沙盒 `/work` 中执行（Docker 容器，或 Windows 内置 WSL2 专属发行版 + bubblewrap）。
+- 解题会话的 `vanguard_ctf_*` MCP 由**同一道题对应的沙盒内**独立进程提供（`/opt/vanguard-venv/bin/python3 -I /opt/vanguard/tools/vanguard_mcp.py`），与 bash 共享 `/work`。
+- 控制面保持原样：Electron、Web UI、`host/server.mjs`、控制器、AES-256-GCM 凭据库和 LLM 调用仍在 Windows 宿主进程里。
+- 沙盒后端顺序：Docker 镜像 → 专属 WSL2 分发版 → 本地执行回退。没有后端的机器仍可 100% 使用本地工具链。
 
-如果机器上没有可用 Docker 镜像、也没有对应的 WSL2 发行版，宿主自动回退到原来的本地执行路径，并打印原因；现有本地测试仍可 100% 运行。
+## 0.4.0 沙盒镜像与离线 rootfs
 
-## 0.3.1 边界修复
+`sandbox/Dockerfile.sandbox` 采用多阶段构建：
 
-- **WSL2 `/work` 可写**：drvfs 的 work 挂载改为 `-o rw,uid=1000,gid=1000`，与 `bwrap --uid 1000 --gid 1000` 对齐；preset 保持 `-o ro`。
-- **跨题隔离与 `~`**：`bwrap` 在完成两个 drvfs 源绑定之后添加 `--tmpfs /run`，隐藏 `/run/vg-*-work|preset` 挂载点，避免一道题看到另一道题的宿主路径；`--tmpfs /home/ctf` 提供 home。bubblewrap 的 `--tmpfs` 默认权限是 0755，因此 `/tmp`、`/run`、`/home/ctf` 都显式加上 `--perms 01777`，否则 uid 1000 无法写 `/tmp` 或 `~`。
-- **可写数据目录与身份**：`--setenv HOME /home/ctf`、`USER=ctf`、`LOGNAME=ctf` 对齐 bwrap 降权后的 uid 1000；`--setenv DSH_HOME /tmp/vanguard-home` 避免工具默认写入只读根文件系统。Docker 后端的每题 MCP 本就使用同一 DSH_HOME 路径。
-- **镜像依赖**：Dockerfile 的 apt 列表加入 `cmake`，供 keystone-engine 等回退源码编译时使用。
-- **资源回收**：单题删除、暂停（单题/全部）、冻结、归档，以及 solved 最终收尾队列排空后，控制器释放 `agent` 持有的每题 MCP 进程并调用 `sandbox.disposeChallenge(challenge.absDir)` 移除容器或 WSL2 临时挂载。仍在运行的会话会等空闲再释放；后续追问可按需重建。
-- **自动解包后的路由**：`runAutoTriage` 解包成功后采集 `分析/unpack` 下前 8 个文件，刷新 `challenge.routing` 与 `agent.stallGuidance.primaryReference`；首步工具提示优先指向匹配的具体载荷（如 `分析/unpack/shell.exe`），找不到再回退原附件。
+- **builder**：`build-essential`、`cmake`、`python3-dev/venv`、GMP/MPFR/MPC/OpenSSL/libffi 开发包，构建完整的 `/opt/vanguard-venv`。
+- **runtime**：`debian:bookworm-slim`，只拷贝 venv，按定案安装运行期必需包（bash、curl、bubblewrap、util-linux/setpriv、gcc、gdb、radare2、binwalk、tshark、7zip 与 Python 运行库等；不包含 cmake、python3-dev 等构建依赖），并清理 apt 缓存、文档、man、locale 与全部 `__pycache__`。
+- Debian bookworm 主仓没有 `radare2` 与 `upx-ucl`，这两个工具从 `bookworm-backports` 安装；`exiftool` 的实际 Debian 包名是 `libimage-exiftool-perl`。
+- 保留 `ctf`（uid/gid 1000）用户、`/work`、`/opt/vanguard`（运行时挂载工具目录）和 `/etc/wsl.conf`（`automount=false`、`interop=false`、`appendWindowsPath=false`、默认用户 `ctf`）。
 
-相关回归：`npm run test:sandbox` 检查本文中的 WSL 挂载/隔离参数与 Dockerfile 依赖；`npm run test:lifecycle` 检查自动解包后的路由与提示、`web_fetch` 策略以及 solved 收尾/暂停/冻结/删除时的资源回收。
+Cloud CI 用真实镜像执行隔离测试后，以 `docker export | gzip -9` 生成 **`vanguard-rootfs.tar.gz`**（目标 ≤ ~250 MiB，并附 SHA-256）。把该文件放进应用的 `runtime/`（便携版与安装包会一并打包）：
 
-## 启用与配置
+```text
+resources/app/runtime/vanguard-rootfs.tar.gz   # 便携版/安装版内的最终位置
+```
+
+本地打包命令：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
+```
+
+`build-portable.ps1` 会打印根文件系统大小；若缺少 `runtime\vanguard-rootfs.tar.gz`（或 `.tar`）会给出警告，构建仍可用于 Docker/本地模式。
+
+## WSL2 自动导入（首次启动静默完成）
+
+Windows 上首次启动时，如果同时满足：
+
+1. 没有可用的 Docker 镜像（`auto` 模式）/当前未被 `VANGUARD_SANDBOX=local` 或 `docker` 显式禁用；
+2. WSL2 内核可用（检测 `wsl.exe --version` / `wsl.exe --status`）；
+3. 还没有 `vanguard-ctf-box` 分发版；
+4. 应用内存在 `runtime/vanguard-rootfs.tar.gz` 或 `.tar`；
+
+宿主会在后台自动执行（无需管理员权限、无需联网、无需用户点击）：
+
+```powershell
+wsl.exe --import vanguard-ctf-box "$env:LOCALAPPDATA\VanguardCTF\wsl-box" "<bundledRootfsPath>" --version 2
+```
+
+成功后会立即将 `SandboxManager` 切换为 `mode: 'wsl'`；下一次解题会话直接进入 WSL2+bwrap。导入状态（进行中、错误、完成）会出现在 `GET /app/sandbox/status` 和前端；顶部横幅/设置页会在导入期间轮询状态并在完成后自动隐藏。失败后可在界面重试或调用 `POST /app/sandbox/import-bundled`。
+
+### WSL2 内核尚未开启时
+
+如果 Windows 还没有可用的 WSL2 内核：
+
+- 前端顶部（在自动模式下）和应用设置 →「Linux 沙盒」显示按钮
+  **「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」**。
+- 点击后宿主调用 PowerShell：
+
+  ```powershell
+  Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"
+  ```
+
+  弹出一次 UAC；安装完成后重启电脑。重启后宿主会自动导入离线 rootfs。
+- 对应接口：`POST /app/sandbox/enable-wsl`；状态：`GET /app/sandbox/status`；手动导入：`POST /app/sandbox/import-bundled`。接口只绑定 `127.0.0.1`，无参数、无命令注入面。
+
+可通过环境变量控制：
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `VANGUARD_SANDBOX` | `auto` | `auto` 按 Docker → WSL2 → 本地顺序探测；也可显式设置 `docker` / `wsl` / `local`（或 `off`） |
-| `VANGUARD_SANDBOX_IMAGE` | `vanguard-ctf-sandbox:0.3` | Docker 后端使用的镜像 |
-| `VANGUARD_SANDBOX_WSL` | `vanguard-ctf-box` | WSL2 后端使用的专属发行版名 |
-
-`/health` 的 `sandbox` 字段和启动日志会报告实际选中的模式与回退原因。
+| `VANGUARD_SANDBOX` | `auto` | `auto` 按 Docker → WSL2 → 本地探测；可显式 `docker` / `wsl` / `local`（或 `off`） |
+| `VANGUARD_SANDBOX_IMAGE` | `vanguard-ctf-sandbox:0.4` | Docker 后端镜像 |
+| `VANGUARD_SANDBOX_WSL` | `vanguard-ctf-box` | 专用 WSL2 分发版名 |
 
 ## Docker 后端
 
 ```powershell
-# 1) 构建镜像（约需数分钟；会安装 Linux CTF 武库与 Python venv）
-docker build -t vanguard-ctf-sandbox:0.3 -f sandbox\Dockerfile.sandbox sandbox\
-
-# 2) 启动宿主（自动探测到镜像即启用 Docker 沙盒）
-node host\main.mjs
+docker build -t vanguard-ctf-sandbox:0.4 -f sandbox\Dockerfile.sandbox sandbox\
 ```
 
-每道题首次使用时启动一个 `vg_solver_<hash>` 容器（需要远程交互的题目与静态题使用不同的网络策略）：
+每道题首次使用时启动一个 `vg_solver_<hash>` 容器：
 
-- `-v <题目目录>:/work:rw`
-- `-v <应用目录>/dsh-guosai-preset:/opt/vanguard:ro`
-- 不挂载工作空间根目录、`.ctf/`、`.ctf/secrets` 或 Windows 盘符。
-- 静态附件题（`needsRemote === false`）使用 `--network none`；需要远程交互的题目使用 bridge 网络。
-- 容器设置 `--cpus 2 --memory 4g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges`，逆向题额外开启 `SYS_PTRACE` 供 gdb/strace 使用。
-- 退出宿主时清理本进程创建的容器与 WSL2 挂载。
+- `-v <题目目录>:/work:rw`、`-v <应用目录>/dsh-guosai-preset:/opt/vanguard:ro`；不挂载 `.ctf/`、密钥或宿主盘符。
+- `--cpus 2 --memory 4g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges`；需要调试时开启 `SYS_PTRACE` 与 seccomp=unconfined。
+- 离线静态题（`needsRemote === false`）使用 `--network none`；远程交互题使用 bridge。
+- 删除/暂停/冻结/归档及 solved 收尾空闲后，控制器调用 `agent.dispose()` 与 `sandbox.disposeChallenge(challenge.absDir)` 释放容器和挂载。
 
-## WSL2 + bwrap 后端（免 Docker 运行）
+## WSL2 + bwrap 运行细节
 
-先由同一个镜像导出一个 rootfs：
+宿主以 root 在 `/run/vg-<hash>-work|preset` 临时挂载题目目录与只读工具目录，然后执行：
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File sandbox\build-rootfs.ps1
-# 产物：runtime\vanguard-rootfs.tar
-
-# 首次导入（仅一次）
-wsl.exe --import vanguard-ctf-box "$env:LOCALAPPDATA\VanguardCTF\wsl-box" runtime\vanguard-rootfs.tar --version 2
+```text
+bwrap --ro-bind / / --dev /dev --proc /proc
+      --perms 01777 --tmpfs /tmp
+      --ro-bind /run/vg-<hash>-preset /opt/vanguard
+      --bind   /run/vg-<hash>-work   /work
+      --perms 01777 --tmpfs /run
+      --perms 01777 --tmpfs /home/ctf
+      --setenv HOME /tmp --setenv USER ctf --setenv LOGNAME ctf
+      --setenv DSH_HOME /tmp/vanguard-home
+      --die-with-parent --chdir /work
+      --unshare-pid --unshare-ipc --unshare-uts
+      [仅离线题 --unshare-net]
+      /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs
+      /bin/bash -lc <command>    # 或 python3 -I vanguard_mcp.py
 ```
 
-镜像内的 `/etc/wsl.conf` 默认关闭 `automount` 与 `interop`，因此这个专属发行版不会自动挂载宿主 `C:\`、`D:\`。宿主会以 root 只在 `/run/vg-<hash>-*` 临时挂载本题目录（`rw,uid=1000,gid=1000`）与只读预设，再用 `bwrap` 把工作区绑定为 `/work`、把预设绑定为 `/opt/vanguard`，随后以 `--perms 01777` 的 tmpfs 覆盖 `/tmp`、`/run` 和 `/home/ctf`，降权到 uid/gid 1000 后执行。每题有独立的挂载哈希，回收时卸载并删除临时目录。
+要点：
+
+- **先绑定源，后覆盖 `/run`**：`--tmpfs /run` 必须在 preset/work 的 `--ro-bind/--bind` 之后，否则 bwrap 源路径被隐藏；覆盖后一道题看不到另一道题的 `/run/vg-*` 挂载点。
+- **tmpfs 权限**：bubblewrap 的 `--tmpfs` 默认是 root-owned `0755`；`/tmp`、`/run`、`/home/ctf` 必须显式 `--perms 01777`，否则 uid 1000 无法写临时文件和 `$HOME`（`HOME=/tmp`）。
+- **降权**：不使用无效的 `--share-net`，也不在无 `--unshare-user` 时使用 `--uid/--gid`；在 bwrap 完成挂载后用 `setpriv` 降权并设置 `--no-new-privs`。
+- 删除/暂停/冻结/归档/solved 收尾空闲后，`agent.dispose()` 关闭每题 MCP，`disposeChallenge()` 卸载并删除 WSL 临时挂载。
 
 ## 路径与网络语义
 
-- 模型看到的题目工作目录是 `/work`；`read_file`、`write_file`、`list_dir` 等宿主文件工具的路径解析同时接受 `/work/...` 与相对路径。
-- `vanguard_ctf_*` 的文件参数在发往沙盒内 MCP 之前自动改写为 `/work/...`；在路由提示中使用的相对路径仍以题目目录为基准。
-- 静态题（`needsRemote === false`）没有远程交互时，**沙盒内 bash 的网络被禁用**。解题会话的 `web_fetch` 也会从工具清单移除并由宿主拒绝执行。
-- 即使题目允许联网，solver 会话的 `web_fetch` 仍会在宿主代码层拦截 Google、Bing、Baidu、DuckDuckGo、Sogou、Yandex、Yahoo 等通用搜索引擎域名及其子域，并逐跳检查重定向目标；允许访问题目靶机、RFC/算法文档与公开组件源码。这里的代码拦截只覆盖 `web_fetch`，在线题中通过 bash/curl 访问网络仍由解题提示词与行为规范约束。
+- 模型看到的题目工作目录是 `/work`；相对路径在宿主侧按题目目录解析，`vanguard_ctf_*` 参数自动改写为 `/work/...`。
+- 离线静态题（`needsRemote === false`）的沙盒网络在 Docker 用 `--network none`、WSL2 用 `--unshare-net`；solver 的 `web_fetch` 同时从工具清单移除并在宿主被拒绝。
+- 即使允许联网，solver 的 `web_fetch` 也在代码层拦截 Google/Bing/Baidu/DuckDuckGo/Sogou/Yandex/Yahoo 等通用搜索引擎及子域，并逐跳检查重定向（最多 5 跳）。
+- 代码级搜索引擎拦截只覆盖 `web_fetch`；在线题中 bash/curl 的联网仍由解题提示词与行为规范约束。
 
-## 自检与回退验证
+## Cloud CI：真实构建、隔离测试与 rootfs 发布
+
+`.github/workflows/sandbox-rootfs.yml`（ubuntu-latest）执行：
+
+1. 真实构建 `sandbox/Dockerfile.sandbox`；
+2. `VANGUARD_SANDBOX=docker npm run test:sandbox`，缺失后端会直接失败（不允许 SKIPPED）；覆盖 `/work` 可见/可写、宿主盘符不可见、**断网**（`curl` 不通）以及沙盒内 MCP 的 `triage_file` / `misc_png_inspect` / `bin_analyze` 专武调用；
+3. 安装 bubblewrap，用真实 `bwrap + setpriv` 跑一遍与 `_wslInvocation` 共用 `buildHostBwrapArgs()` 的隔离/写入/断网测试（含 `NoNewPrivs`、preset 只读、`/run` 隐藏、uid 1000）；
+4. `docker export` + `gzip -9` 生成 `dist/vanguard-rootfs.tar.gz`，校验 ≤ 250 MiB 并输出 SHA-256；
+5. 上传 GitHub Actions Artifact；推送到 `v*` 标签时由 `softprops/action-gh-release` 自动附加到 GitHub Release。
+
+下载 Artifact/Release 后把 `vanguard-rootfs.tar.gz` 放入 `runtime\` 再重建便携版/安装包，即可实现离线一包分发与首次启动自动导入。
+
+## 自检与回退
 
 ```powershell
-npm run test:sandbox
-npm run test:lifecycle
+npm run test:sandbox          # 环境变量 VANGUARD_SANDBOX=docker 时要求真实后端；local 时验证本地回退
+npm run test:sandbox-setup    # 内核/发行版解析、导入状态机、wsl --import 参数、UAC 命令、/app/sandbox/* 接口
+npm run test:lifecycle        # 自动解包路由/提示、web_fetch 策略、solved 收尾与暂停/冻结/删除资源回收
+npm run test:ui:sandbox       # 模拟 WSL2 未启用时的顶部按钮与设置页状态（测试桩，不触发真实 UAC）
 ```
 
-`host/mock/sandbox-smoke-test.mjs` 始终检查：
+`host/mock/sandbox-smoke-test.mjs` 在存在真实后端时检查：
 
-- 本地/关闭模式可稳定回退；
-- Docker run 参数只挂载题目目录与只读预设，且静态题使用 `--network none`；
-- WSL2+bwrap 命令组合包含 `/work`、`/opt/vanguard`、只读预设、`/opt/vanguard-venv` 和正确断网；work 挂载为 `rw,uid=1000,gid=1000`；`bwrap` 先绑定 drvfs 源再以 `--perms 01777 --tmpfs` 隔离 `/tmp`、`/run` 和 `/home/ctf`，并设置 `DSH_HOME`；
-- Dockerfile 包含 `cmake`；
-- 自定义 MCP 启动器（`docker exec` / 非默认命令路径）能完成 initialize、tools/list 与 tools/call。
+- `/work` 文件可见与宿主侧同步；
+- 宿主盘符/密钥目录不可见；
+- 离线容器/命名空间无外网；
+- 沙盒 venv 导入 `dpkt/lief/unicorn/capstone/gmpy2/z3`；
+- 每题 MCP 能调用 `triage_file` 以及 `misc_png_inspect` / `bin_analyze`。
 
-若本机存在可用 Docker 镜像或 `vanguard-ctf-box` 发行版，还会额外执行真实隔离验收：`/work` 文件可见性、宿主盘符不可见、沙盒写入同步回宿主机、沙盒 venv 导入 `dpkt/lief/unicorn/capstone/gmpy2/z3`，以及沙盒内 MCP 的 `triage_file` 调用。没有后端时该部分会明确打印 `SKIPPED`，但仍通过本地回退测试。
-
-`test:lifecycle` 使用脚本化模型与本地回退后端检查：自动解包前 8 个文件采集与路由/参考卡刷新、按类型选择载荷提示、solver 离线时 `web_fetch` 从工具清单移除并被拒绝、搜索引擎与重定向拦截，以及 solved 收尾、暂停、冻结、删除时的沙盒回收调用。它不替代真实 Docker/WSL2 隔离验收，也不替代真实 DeepSeek 复测。
+本机没有 Docker 或 `vanguard-ctf-box` 分发版时，`test:sandbox` 会明确打印 `SKIPPED` 并验证本地回退；Workflow 中显式设置 `VANGUARD_SANDBOX=docker` 时，缺失后端会抛错而不是跳过。真实 WSL2 导入与真实 DeepSeek 模型复测仍需在具备 WSL2/凭据的机器上完成，自动化与 Cloud CI 只验证构建、隔离参数与脚本化流程。

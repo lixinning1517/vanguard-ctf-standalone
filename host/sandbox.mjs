@@ -6,7 +6,7 @@ import path from 'node:path'
 import { McpClient } from './mcp.mjs'
 import { guestToHostPath, hostToGuestPath, resolveMcpPathArgs } from './paths.mjs'
 
-const DEFAULT_IMAGE = 'vanguard-ctf-sandbox:0.3'
+const DEFAULT_IMAGE = 'vanguard-ctf-sandbox:0.4'
 const DEFAULT_WSL_DISTRO = 'vanguard-ctf-box'
 const WSL_IMPORT_TIMEOUT_MS = 20 * 60 * 1000
 const WSL_KERNEL_CACHE_MS = 5000

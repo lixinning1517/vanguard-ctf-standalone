@@ -1,5 +1,5 @@
 param(
-  [string]$Image = 'vanguard-ctf-sandbox:0.3',
+  [string]$Image = 'vanguard-ctf-sandbox:0.4',
   [string]$Output = '',
   [switch]$NoBuild,
   [switch]$NoExport

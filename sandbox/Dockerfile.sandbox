@@ -37,11 +37,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/vanguard-venv/bin:${PATH}"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'deb http://deb.debian.org/debian bookworm-backports main\n' \
+      > /etc/apt/sources.list.d/backports.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
       bash ca-certificates curl file jq procps psmisc tini util-linux bubblewrap \
-      socat netcat-openbsd gcc gdb patchelf binutils radare2 upx-ucl binwalk foremost \
-      tshark sqlite3 7zip unzip xz-utils bzip2 zstd qpdf exiftool zbar-tools pngcheck \
+      socat netcat-openbsd gcc gdb patchelf binutils binwalk foremost \
+      tshark sqlite3 7zip unzip xz-utils bzip2 zstd qpdf libimage-exiftool-perl zbar-tools pngcheck \
       xxd bc python3 libgmp10 libmpfr6 libmpc3 \
+    && apt-get install -y --no-install-recommends -t bookworm-backports radare2 upx-ucl \
+    && rm -f /etc/apt/sources.list.d/backports.list \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
               /usr/share/doc/* /usr/share/man/* /usr/share/locale/*
 

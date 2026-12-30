@@ -131,7 +131,7 @@ try {
     assert(hidden.code === 0 && !hidden.stdout.includes('LEAK:'), 'host filesystem leaked into sandbox: ' + hidden.stdout.slice(0, 300))
     const net = await manager.execBash(challenge, 'curl -sS --max-time 5 http://1.1.1.1/ >/dev/null 2>&1 && echo NET_LEAK || echo NET_BLOCKED', { allowNetwork: false, timeoutMs: 30000 })
     assert(net.code === 0 && net.stdout.includes('NET_BLOCKED') && !net.stdout.includes('NET_LEAK'), 'offline sandbox still has network access: ' + (net.stderr || net.stdout).slice(0, 400))
-    const deps = await manager.execBash(challenge, '/opt/vanguard-venv/bin/python3 -I -c "import dpkt, lief, unicorn, capstone, gmpy2, z3; print(\'SANDBOX_DEPS_OK\')"', { allowNetwork: false, timeoutMs: 30000 })
+    const deps = await manager.execBash(challenge, '/opt/vanguard-venv/bin/python3 -I -c "import dpkt, scapy, lief, pefile, elftools, capstone, unicorn, keystone, pwn, z3, gmpy2, sympy, numpy, Crypto, cryptography, py7zr, rarfile, oletools, pdfplumber, PIL, qrcode, png, requests, httpx, yaml; print(\'SANDBOX_DEPS_OK\')"', { allowNetwork: false, timeoutMs: 60000 })
     assert(deps.code === 0 && deps.stdout.includes('SANDBOX_DEPS_OK'), 'sandbox venv missing CTF deps: ' + (deps.stderr || deps.stdout).slice(0, 400))
     if (manager.describe().mode === 'wsl') {
       const homeChecks = await manager.execBash(challenge, 'test -w "$HOME" && echo HOME_WRITABLE; echo home-ok > ~/home-write-test && cat ~/home-write-test; mkdir -p "$DSH_HOME" && echo dsh-ok > "$DSH_HOME/probe" && cat "$DSH_HOME/probe"; if ls /run/vg-* >/dev/null 2>&1; then echo RUN_LEAK; fi; echo __WSL_031_DONE__', { allowNetwork: false, timeoutMs: 30000 })
