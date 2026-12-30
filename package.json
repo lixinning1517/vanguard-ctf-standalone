@@ -1,0 +1,23 @@
+{
+  "name": "vanguard-ctf-standalone",
+  "productName": "Vanguard CTF",
+  "version": "0.1.7",
+  "private": true,
+  "type": "module",
+  "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",
+  "main": "host/electron/main.mjs",
+  "scripts": {
+    "start": "node host/main.mjs",
+    "desktop": "electron .",
+    "test:mcp": "node host/mock/mcp-skill-test.mjs",
+    "test:ui": "node host/mock/ui-smoke.mjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "electron": "*",
+    "playwright-core": "^1.66.1"
+  }
+}

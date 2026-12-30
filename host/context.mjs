@@ -1,0 +1,264 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { LocalLlm } from './llm.mjs'
+import { Agent } from './agent.mjs'
+import { McpClient } from './mcp.mjs'
+import { defaultPython } from './config.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const forkRoot = path.resolve(here, '..')
+
+function workspaceIdFor(real) {
+  return 'ws_' + crypto.createHash('sha1').update(real.toLowerCase()).digest('hex').slice(0, 16)
+}
+
+export function createHostContext({ home }) {
+  const listeners = new Map()
+  const routes = []
+  const workspaces = new Map()
+  const byId = new Map()
+  const llm = new LocalLlm(home)
+  const workspacesFile = path.join(home, 'workspaces.json')
+  const sessionsDir = path.join(home, 'sessions')
+  try {
+    const persisted = JSON.parse(fs.readFileSync(workspacesFile, 'utf8'))
+    if (Array.isArray(persisted)) {
+      for (const ws of persisted) {
+        if (ws && typeof ws.id === 'string' && typeof ws.path === 'string') {
+          workspaces.set(ws.id, { id: ws.id, path: ws.path, title: ws.title || path.basename(ws.path) })
+        }
+      }
+    }
+  } catch { /* first run */ }
+  function persistWorkspaces() {
+    try { fs.writeFileSync(workspacesFile, JSON.stringify([...workspaces.values()], null, 2)) } catch { /* ignore */ }
+  }
+  function saveSession(agent) {
+    try {
+      const role = context.controller && typeof context.controller.roleFor === 'function'
+        ? context.controller.roleFor(agent.id)
+        : null
+      // Platform-access sessions may hold platform credentials in their history; keep them in memory only.
+      if (role && String(role.kind || '').includes('platform')) return
+      fs.mkdirSync(sessionsDir, { recursive: true })
+      const file = path.join(sessionsDir, String(agent.id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')
+      const tmp = file + '.tmp'
+      fs.writeFileSync(tmp, JSON.stringify(agent.sessionSnapshot()), { mode: 0o600 })
+      fs.renameSync(tmp, file)
+    } catch { /* ignore persistence errors */ }
+  }
+
+  function on(event, handler) {
+    if (typeof handler !== 'function') return () => {}
+    if (!listeners.has(event)) listeners.set(event, new Set())
+    listeners.get(event).add(handler)
+    return () => listeners.get(event)?.delete(handler)
+  }
+
+  function emit(event, ...args) {
+    const set = listeners.get(event)
+    if (!set) return
+    for (const handler of [...set]) {
+      try { handler(...args) } catch (error) {
+        console.error(`[host] listener for ${event} failed:`, error?.message ?? error)
+      }
+    }
+  }
+
+  const effects = []
+  function effect(fn, label) {
+    try {
+      const disposer = fn()
+      if (typeof disposer === 'function') effects.push({ disposer, label })
+      return disposer
+    } catch (error) {
+      console.error(`[host] effect ${label || ''} failed:`, error?.message ?? error)
+      return undefined
+    }
+  }
+
+  const agents = {
+    get: id => byId.get(id),
+    list: () => [...byId.values()],
+    register(agent) {
+      byId.set(agent.id, agent)
+      emit('agent/created', { agent })
+    },
+    unregister(id) {
+      byId.delete(id)
+    },
+  }
+
+  const skillRoot = path.join(forkRoot, 'dsh-guosai-preset', 'skills')
+  const skills = (() => {
+    const list = []
+    try {
+      for (const entry of fs.readdirSync(skillRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const dir = path.join(skillRoot, entry.name)
+        const mdPath = path.join(dir, 'SKILL.md')
+        if (!fs.existsSync(mdPath)) continue
+        let description = ''
+        try {
+          const lines = fs.readFileSync(mdPath, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+          description = (lines.find(line => !line.startsWith('#')) || lines[0] || '').slice(0, 200)
+        } catch { /* ignore */ }
+        list.push({ name: entry.name, description })
+      }
+    } catch { /* ignore */ }
+    return list
+  })()
+
+  const mcp = new McpClient({
+    script: path.join(forkRoot, 'dsh-guosai-preset', 'tools', 'vanguard_mcp.py'),
+    python: defaultPython(forkRoot),
+    home,
+    logFile: path.join(home, 'logs', 'mcp.log'),
+  })
+
+  const workspaceRegistry = {
+    list: () => [...workspaces.values()],
+    get: id => workspaces.get(id),
+    create(realPath, title) {
+      const real = path.resolve(String(realPath))
+      const existing = workspaceRegistry.resolveByPath(real)
+      if (existing) return existing
+      fs.mkdirSync(real, { recursive: true })
+      const workspace = { id: workspaceIdFor(real), path: real, title: title || path.basename(real) }
+      workspaces.set(workspace.id, workspace)
+      persistWorkspaces()
+      return workspace
+    },
+    resolveByPath(p) {
+      let real
+      try { real = fs.realpathSync.native(path.resolve(String(p))) } catch { real = path.resolve(String(p)) }
+      for (const ws of workspaces.values()) {
+        if (ws.path.toLowerCase() === real.toLowerCase()) return ws
+      }
+      return undefined
+    },
+    environments: {
+      mainDirectory: id => workspaces.get(id)?.path || '',
+    },
+  }
+
+  const sessionController = {
+    async create({ sessionId, workspaceId, agentPreset } = {}) {
+      const id = sessionId || crypto.randomUUID()
+      if (byId.has(id)) return { sessionId: id }
+      if (!workspaces.has(workspaceId)) throw new Error('工作区不存在：' + workspaceId)
+      const agent = new Agent(context, { sessionId: id, workspaceId, title: agentPreset ? `CTF · ${agentPreset}` : 'CTF 会话' })
+      agent.preset = agentPreset || 'default'
+      agents.register(agent)
+      return { sessionId: id }
+    },
+    async resolveAgent(sessionId) {
+      const agent = byId.get(sessionId)
+      return agent ? { agent } : undefined
+    },
+    async rename({ sessionId, title } = {}) {
+      const agent = byId.get(sessionId)
+      if (agent) agent.title = String(title ?? agent.title)
+    },
+    async selectModel({ sessionId, provider, model, reasoningEffort } = {}) {
+      const agent = byId.get(sessionId)
+      if (!agent) throw new Error('会话不存在：' + sessionId)
+      const selection = { provider, model }
+      if (reasoningEffort) selection.reasoningEffort = reasoningEffort
+      agent.model.select(selection)
+    },
+  }
+
+  const sessionTitle = {
+    async rename(session, title) {
+      const id = session?.id
+      const agent = id ? byId.get(id) : null
+      if (agent) agent.title = String(title ?? agent.title)
+    },
+  }
+
+  const approval = {
+    setPolicy() { return true },
+  }
+
+  const webServer = {
+    register(route) {
+      if (!route || typeof route.handler !== 'function' || typeof route.path !== 'string') {
+        throw new Error('webServer.register 需要 path 和 handler')
+      }
+      const entry = { ...route }
+      routes.push(entry)
+      return () => {
+        const index = routes.indexOf(entry)
+        if (index >= 0) routes.splice(index, 1)
+      }
+    },
+  }
+
+  const agentDefaultModel = {
+    currentSelection: () => llm.currentSelection(),
+    saveSelection: selection => llm.saveSelection(selection),
+  }
+
+  let systemPrompt = ''
+  try {
+    systemPrompt = fs.readFileSync(path.join(forkRoot, 'dsh-guosai-preset', 'persona.md'), 'utf8')
+  } catch {
+    systemPrompt = '你是面向全赛制 CTF 的高效解题 Agent。'
+  }
+
+  const services = {
+    agents,
+    sessionController,
+    sessionTitle,
+    approval,
+    workspaceRegistry,
+    webServer,
+    llm,
+    agentDefaultModel,
+    mcp,
+  }
+
+  const context = {
+    ...services,
+    home,
+    root: null,
+    systemPrompt,
+    maxStepsPerTurn: Number(process.env.VANGUARD_MAX_STEPS || 80),
+    maxTokensPerCall: Number(process.env.VANGUARD_MAX_TOKENS || 0) || undefined,
+    skillRoot,
+    skills,
+    saveSession,
+    on,
+    emit,
+    effect,
+    get(name) { return services[name] ?? null },
+    routes,
+    contextDispose() {
+      for (const item of effects.splice(0)) {
+        try { item.disposer?.() } catch { /* ignore */ }
+      }
+    },
+  }
+
+  // Restore persisted solver conversations so "继续" after a restart keeps the Agent's context.
+  try {
+    if (fs.existsSync(sessionsDir)) {
+      for (const name of fs.readdirSync(sessionsDir)) {
+        if (!name.endsWith('.json')) continue
+        try {
+          const data = JSON.parse(fs.readFileSync(path.join(sessionsDir, name), 'utf8'))
+          if (!data || typeof data.id !== 'string' || typeof data.workspaceId !== 'string') continue
+          if (byId.has(data.id)) continue
+          const agent = new Agent(context, { sessionId: data.id, workspaceId: data.workspaceId, title: data.title || 'CTF 会话' })
+          agent.restoreSnapshot(data)
+          byId.set(agent.id, agent)
+        } catch { /* skip corrupted session file */ }
+      }
+    }
+  } catch { /* ignore */ }
+
+  return context
+}

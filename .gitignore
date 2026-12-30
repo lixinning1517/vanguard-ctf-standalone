@@ -1,0 +1,36 @@
+# Dependencies and bundled runtime
+node_modules/
+runtime/
+
+# Build artifacts / release binaries
+build/
+dist/
+release/
+
+# Host runtime data and logs
+.dev-home*/
+*.log
+ctf-plugin.json
+.credentials.yaml
+providers.json
+
+# Upstream plugin runtime state
+.ctf/
+*.enc.json
+*.key
+state.json
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# MCP recon outputs written next to the tools
+dsh-guosai-preset/tools/分析/

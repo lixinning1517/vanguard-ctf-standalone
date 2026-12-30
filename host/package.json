@@ -1,0 +1,15 @@
+{
+  "name": "vanguard-ctf-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone host for the forked vanguard-ctf CTF agent (replaces the DSH runtime).",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "node main.mjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}
