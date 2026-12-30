@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeModelSelection } from '../dsh-ctf/lib/model_control.js'
+import { resolveInside, resolveMcpPathArgs } from './paths.mjs'
 
 function textOf(content) {
   if (Array.isArray(content)) {
@@ -39,17 +40,27 @@ function argString(args, key, required) {
   return text
 }
 
-function resolveInside(root, relative, allowRoot) {
-  const rel = String(relative ?? '').replaceAll('/', path.sep).replaceAll('\\', path.sep)
-  // 题目/提示词中常出现工作区内的绝对路径（如 <root>/CTF/平台接口说明.md），
-  // 只要最终落在工作目录内就允许；越界路径仍然拒绝。
-  const full = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(root, rel)
-  const prefix = root.endsWith(path.sep) ? root : root + path.sep
-  if (full !== root && !full.toLowerCase().startsWith(prefix.toLowerCase())) {
-    throw new Error('路径超出了工作目录')
-  }
-  if (!allowRoot && full === root) throw new Error('请指定文件路径')
-  return full
+function stripClixml(text) {
+  let out = String(text ?? '')
+  if (!out.includes('#< CLIXML')) return out
+  const extracted = []
+  out = out.replace(/<S S="(?:Error|Warning)">([\s\S]*?)<\/S>/g, (_, body) => {
+    extracted.push(String(body || '')
+      .replace(/_x000D_/g, ' ')
+      .replace(/_x000A_/g, ' ')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&')
+      .trim())
+    return ''
+  })
+  out = out.replace(/#< CLIXML\s*/g, '')
+  out = out.replace(/<Objs\b[\s\S]*?<\/Objs>/g, '')
+  out = out.replace(/<[^>]{1,200}>/g, ' ')
+  out = out.replace(/_x000D_/g, ' ').replace(/_x000A_/g, ' ')
+  out = out.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+  return [extracted.filter(Boolean).join('\n'), out.trim()].filter(Boolean).join('\n')
 }
 
 function runCommand(command, cwd, timeoutMs, signal, shell) {
@@ -60,7 +71,7 @@ function runCommand(command, cwd, timeoutMs, signal, shell) {
     if (shell === 'powershell' || (isWin && shell !== 'cmd')) {
       const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       file = fs.existsSync(ps) ? ps : 'powershell.exe'
-      const script = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; $OutputEncoding=[System.Text.Encoding]::UTF8; " + command
+      const script = "$ProgressPreference='SilentlyContinue'; try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; $OutputEncoding=[System.Text.Encoding]::UTF8; " + command
       const encoded = Buffer.from(script, 'utf16le').toString('base64')
       args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded]
     } else {
@@ -88,7 +99,7 @@ function runCommand(command, cwd, timeoutMs, signal, shell) {
       settled = true
       clearTimeout(timer)
       try { signal?.removeEventListener('abort', onAbort) } catch { /* ignore */ }
-      resolve({ code, stdout, stderr, timedOut })
+      resolve({ code, stdout: stripClixml(stdout), stderr: stripClixml(stderr), timedOut })
     }
     const onAbort = () => { try { child.kill() } catch { /* ignore */ } }
     const timer = setTimeout(() => { timedOut = true; try { child.kill() } catch { /* ignore */ } }, timeoutMs)
@@ -103,11 +114,13 @@ function runCommand(command, cwd, timeoutMs, signal, shell) {
   })
 }
 
-function builtinTools() {
+function builtinTools(sandboxed = false) {
   return [
     {
       name: 'bash',
-      description: '在题目工作区执行一条 shell 命令（Windows 上是 PowerShell），返回退出码与输出。适合运行 Python/ctfkit、分析附件、调用平台接口等。',
+      description: sandboxed
+        ? '在隔离的 Linux CTF 沙盒（工作目录 /work）中执行 /bin/bash 命令，返回退出码与输出。已预装 python3/pwntools/unicorn/capstone/dpkt/lief/gmpy2/z3/gdb/upx/tshark/radare2/binwalk 等 CTF 工具。'
+        : '在题目工作区执行一条 shell 命令（Windows 上是 PowerShell），返回退出码与输出。适合运行 Python/ctfkit、分析附件等。',
       parameters: {
         type: 'object',
         properties: {
@@ -246,6 +259,11 @@ export class Agent {
     this._timeline = []
     this._eventSeq = 0
     this._streamText = ''
+    this._sandboxMcp = null
+    this._sandboxMcpKey = ''
+    this.challengeNeedsRemote = undefined
+    this.stallGuidance = null
+    this._stall = { bashStreak: 0, nudgeCount: 0, skillRead: false, flagReported: false }
   }
 
   followup(message) {
@@ -306,6 +324,8 @@ export class Agent {
         activeMs: this._activeMs,
         budgetNotified: this._budgetNotified,
       },
+      stall: { ...this._stall },
+      challengeNeedsRemote: this.challengeNeedsRemote ?? undefined,
       updatedAt: new Date().toISOString(),
     }
   }
@@ -337,6 +357,22 @@ export class Agent {
       }
       this._budgetNotified = Boolean(data.budget.budgetNotified)
     }
+    if (data.stall && typeof data.stall === 'object') {
+      this._stall = {
+        bashStreak: Math.max(0, Number(data.stall.bashStreak) || 0),
+        nudgeCount: Math.max(0, Math.min(2, Number(data.stall.nudgeCount) || 0)),
+        skillRead: Boolean(data.stall.skillRead),
+        flagReported: Boolean(data.stall.flagReported),
+      }
+    } else {
+      this._stall = {
+        bashStreak: 0,
+        nudgeCount: 0,
+        skillRead: this._historyHasToolName('skill'),
+        flagReported: this._historyHasToolName('ctf_report_flag'),
+      }
+    }
+    if (data.challengeNeedsRemote !== undefined) this.challengeNeedsRemote = data.challengeNeedsRemote
   }
 
   /** Older sessions only persisted message history. Build a read-only work timeline for the new UI. */
@@ -353,7 +389,7 @@ export class Agent {
       if (!message || typeof message !== 'object') continue
       if (message.role === 'user') {
         const text = typeof message.content === 'string' ? message.content : textOf(message.content)
-        if (!/^你是 DSH CTF 模式中的独立解题会话。|^请基于本会话已有分析继续推进解题|^flag 已记录为本题解出/.test(text)) {
+        if (!/^你是 DSH CTF 模式中的独立解题会话。|^你是 Vanguard CTF 独立解题会话|^请基于本会话已有分析继续推进解题|^flag 已记录为本题解出/.test(text)) {
           push({ kind: 'user', id: `legacy_user_${seq + 1}`, text })
         }
       } else if (message.role === 'assistant') {
@@ -519,6 +555,113 @@ export class Agent {
     }
   }
 
+  _roleKind() {
+    try { return this.host.controller?.roleFor?.(this.id)?.kind || '' } catch { return '' }
+  }
+
+  _isSolverRole() {
+    return this._roleKind() === 'challenge-solver' || Boolean(this.stallGuidance)
+  }
+
+  _sandboxActive() {
+    return Boolean(this._isSolverRole() && this.host.sandbox?.isSandboxed?.())
+  }
+
+  _allowNetwork() {
+    return this.challengeNeedsRemote !== false
+  }
+
+  _stallNudgeText(streak) {
+    const rawRef = String(this.stallGuidance?.primaryReference || 'hard-challenge-playbook.md').trim()
+    const ref = rawRef.replace(/[^A-Za-z0-9._-]/g, '') || 'hard-challenge-playbook.md'
+    return [
+      '',
+      '---',
+      `[Vanguard 战术督导提醒 · 已连续 ${streak} 步使用通用脚本试探未收敛]`,
+      '请暂停同质化的盲猜微调，在下一步优先执行以下两项动作之一破局：',
+      `1. 调取本赛道战术参考卡核对是否遗漏了标准变体或边界条件：调用 skill({name: "guosai-2026", reference: "${ref}"})（或 hard-challenge-playbook.md）；`,
+      '2. 调用 vanguard_ctf_case_board({action: "rule-out", dir: ".", args: ["<已排除的假设与原因>"]})（或写入 分析/NOTES.md）归档死路，并检查是否有现成的 vanguard_ctf_* 专武可以直接验证新的结构假设（如换行列/换字节序/换编码层/动态模拟）。',
+    ].join('\n')
+  }
+
+  /**
+   * Append a host-authored stall-breaker hint after a long run of pure
+   * bash/write_file steps. It never interrupts the model, never fires after a
+   * skill read or flag report, and fires at most twice per session.
+   */
+  _planStallNudge(toolNames) {
+    const names = Array.isArray(toolNames) ? toolNames : []
+    if (!this._isSolverRole() || names.length === 0) return ''
+    if (names.includes('skill')) {
+      this._stall.skillRead = true
+      this._stall.bashStreak = 0
+      return ''
+    }
+    if (names.includes('ctf_report_flag')) {
+      this._stall.flagReported = true
+      this._stall.bashStreak = 0
+      return ''
+    }
+    const onlyGeneric = names.every(name => name === 'bash' || name === 'write_file')
+    if (!onlyGeneric) {
+      this._stall.bashStreak = 0
+      return ''
+    }
+    this._stall.bashStreak += 1
+    if (this._stall.skillRead || this._stall.flagReported) return ''
+    if (this._stall.nudgeCount === 0 && this._stall.bashStreak === 12) {
+      this._stall.nudgeCount = 1
+      return this._stallNudgeText(12)
+    }
+    if (this._stall.nudgeCount === 1 && this._stall.bashStreak === 28) {
+      this._stall.nudgeCount = 2
+      return this._stallNudgeText(28)
+    }
+    return ''
+  }
+
+  setChallengeNetworkPolicy(needsRemote) {
+    const next = needsRemote === false ? false : needsRemote === true ? true : null
+    const before = this._allowNetwork()
+    this.challengeNeedsRemote = next
+    if (before !== this._allowNetwork()) {
+      try { this._sandboxMcp?.dispose?.() } catch { /* ignore */ }
+      this._sandboxMcp = null
+      this._sandboxMcpKey = ''
+    }
+  }
+
+  _historyHasToolName(name) {
+    for (const message of this._history) {
+      const calls = Array.isArray(message?.tool_calls) ? message.tool_calls : []
+      if (calls.some(call => call?.function?.name === name)) return true
+    }
+    return false
+  }
+
+  /** Local fallback uses the host-wide MCP process; solvers use a per-challenge
+   * MCP process inside the same sandbox namespace as bash when sandboxing is on. */
+  _mcpClient() {
+    const sandbox = this.host.sandbox
+    if (!this._sandboxActive() || !sandbox) return this.host.mcp
+    const root = this._workspacePath()
+    const allowNetwork = this._allowNetwork()
+    const key = root.toLowerCase() + '|' + (allowNetwork ? 'net' : 'off')
+    if (!this._sandboxMcp || this._sandboxMcpKey !== key) {
+      try { this._sandboxMcp?.dispose?.() } catch { /* ignore */ }
+      const logFile = this.host.home ? path.join(this.host.home, 'logs', 'mcp-sandbox.log') : undefined
+      this._sandboxMcp = sandbox.createMcpClientFor(root, { allowNetwork, home: this.host.home, logFile })
+      this._sandboxMcpKey = key
+    }
+    return this._sandboxMcp
+  }
+
+  dispose() {
+    try { this._sandboxMcp?.dispose?.() } catch { /* ignore */ }
+    this._sandboxMcp = null
+    this._sandboxMcpKey = ''
+  }
+
   _workspacePath() {
     if (this.workingDir) return this.workingDir
     const workspace = this.host.workspaceRegistry?.get?.(this.workspaceId)
@@ -526,6 +669,9 @@ export class Agent {
   }
 
   _systemPrompt() {
+    if (this._isSolverRole() && this.host.solverPersonaTemplate) {
+      return this._renderSolverSystemPrompt()
+    }
     const skills = (this.host.skills || []).map(skill => `  - ${skill.name}：${skill.description}`).join('\n')
     const runtime = [
       '',
@@ -541,9 +687,52 @@ export class Agent {
     return `${this.host.systemPrompt || ''}${runtime}`
   }
 
+  _solverEnvSummary() {
+    const sandbox = this.host.sandbox
+    if (this._sandboxActive() && sandbox) {
+      const label = sandbox.info.mode === 'docker'
+        ? `Docker（镜像 ${sandbox.info.image}）`
+        : `WSL2（${sandbox.info.distro}）+ bwrap`
+      return [
+        `- 执行环境：${label} 已启用；bash 与 vanguard_ctf_* MCP 都在同一沙盒命名空间中运行。`,
+        '- 模型可见的工作目录：`/work`；工具箱：`/opt/vanguard`（只读）；Python：`/opt/vanguard-venv/bin/python3`（CTF 依赖由镜像提供）。',
+        `- 网络策略：${this._allowNetwork() ? '允许网络（题目需要远程交互）' : '已断网（离线静态题）'}。`,
+        '- 沙盒内没有 wsl.exe；不要调用 vanguard_ctf_wsl_safe_run。离线武器库和远端算力配置若未挂载，相应工具会返回空结果。',
+      ].join('\n')
+    }
+    const base = this.host.envSummary?.() || '（启动环境探测尚未完成；以工具实际返回为准）'
+    return [
+      base,
+      '- 本地 bash 由 Windows PowerShell 5.1 包装执行：不支持 `&&`，请用 `;` 或把多行逻辑写入 `分析/*.py` 后运行；不要给外部系统 Python 加 `-I`（会屏蔽用户级 site-packages）。',
+    ].join('\n')
+  }
+
+  _renderSolverSystemPrompt() {
+    const sandboxed = this._sandboxActive()
+    const probe = this.host.envProbe || null
+    const skills = (this.host.skills || [])
+      .map(skill => skill.description ? `${skill.name}（${String(skill.description).slice(0, 120)}）` : skill.name)
+      .join('、') || '（无）'
+    const controllerTools = [...this._registered.keys()].sort().join('、') || '（无）'
+    const values = {
+      WORKSPACE_PATH: sandboxed ? '/work' : this._workspacePath(),
+      TOOLS_DIR: sandboxed ? '/opt/vanguard/tools' : (this.host.toolsDir || probe?.toolsDir || ''),
+      REFS_DIR: sandboxed ? '/opt/vanguard/skills/guosai-2026/references' : (this.host.refsDir || probe?.refsDir || ''),
+      PYTHON_EXE: sandboxed ? '/opt/vanguard-venv/bin/python3' : (this.host.pythonExe || probe?.python?.exe || ''),
+      SKILLS: skills,
+      CONTROLLER_TOOLS: controllerTools,
+      ENV_SUMMARY: this._solverEnvSummary(),
+    }
+    let text = String(this.host.solverPersonaTemplate || '')
+    for (const [key, value] of Object.entries(values)) {
+      text = text.split('{{' + key + '}}').join(String(value))
+    }
+    return text
+  }
+
   _toolSpecs() {
     const specs = []
-    for (const definition of [...builtinTools(), ...this._registered.values()]) {
+    for (const definition of [...builtinTools(this._sandboxActive()), ...this._registered.values()]) {
       specs.push({
         type: 'function',
         function: {
@@ -598,7 +787,13 @@ export class Agent {
         let timeout = Number(args?.timeout_seconds ?? 120)
         if (!Number.isFinite(timeout)) timeout = 120
         timeout = Math.min(900, Math.max(1, Math.floor(timeout)))
-        const res = await runCommand(command, root, timeout * 1000, this._abort?.signal)
+        const res = this._sandboxActive()
+          ? await this.host.sandbox.execBash(root, command, {
+            timeoutMs: timeout * 1000,
+            signal: this._abort?.signal,
+            allowNetwork: this._allowNetwork(),
+          })
+          : await runCommand(command, root, timeout * 1000, this._abort?.signal)
         if (res.timedOut) return `命令超时（${timeout} 秒），已终止。`
         const output = (res.stdout + res.stderr).trim()
         return `退出码 ${res.code}\n${output ? truncate(output, 20000) : '(无输出)'}`
@@ -661,8 +856,20 @@ export class Agent {
       }
       if (name.startsWith('vanguard_ctf_')) {
         const originalName = name.slice('vanguard_ctf_'.length)
-        const result = await this.host.mcp.callTool(originalName, args, this._abort?.signal)
-        return result.isError ? '工具返回错误：\n' + result.text : result.text
+        // The MCP server runs with its own cwd; make local path arguments
+        // relative to this challenge, like bash and the built-in file tools.
+        const sandboxed = this._sandboxActive()
+        const resolvedArgs = resolveMcpPathArgs(originalName, args, root, { toGuest: sandboxed })
+        const mcp = this._mcpClient()
+        const result = await mcp.callTool(originalName, resolvedArgs, this._abort?.signal)
+        if (!result.isError) return result.text
+        let hint = ''
+        if (/No module named|ModuleNotFoundError/i.test(result.text)) {
+          hint = '\n[宿主提示] 当前运行环境 Python 缺少该子功能的可选第三方库；仅该子命令受影响，其余 vanguard_ctf_* 工具仍可用。可以在 bash 中改用系统完整 Python，或用标准库脚本完成这一步。'
+        } else if (/wsl|Kali-Linux/i.test(result.text)) {
+          hint = '\n[宿主提示] 当前宿主未检测到可用的 WSL/Kali-Linux；请勿继续调用 vanguard_ctf_wsl_safe_run，改用本机 Python 工具链或其他 vanguard_ctf_* 本地工具。'
+        }
+        return '工具返回错误：\n' + result.text + hint
       }
       if (name === 'web_fetch') {
         const url = argString(args, 'url', true)
@@ -832,6 +1039,8 @@ export class Agent {
           reason = finish?.kind === 'length' ? { kind: 'completed', note: 'truncated' } : { kind: 'completed' }
           break
         }
+        const stallNudge = this._planStallNudge(assistant.tool_calls.map(call => call.function.name))
+        const lastCallId = assistant.tool_calls[assistant.tool_calls.length - 1]?.id
         for (const call of assistant.tool_calls) {
           let args = {}
           let rawArgs = call.function.arguments
@@ -860,7 +1069,8 @@ export class Agent {
           })
           const startedAt = Date.now()
           const result = prefix + await this._executeTool(call.function.name, args, rawArgs)
-          const content = truncate(result, 30000)
+          const addNudge = Boolean(stallNudge) && call.id === lastCallId
+          const content = truncate(result, 30000) + (addNudge ? '\n' + stallNudge : '')
           const isError = /^工具执行失败：|^参数解析失败：|^工具执行被取消|^命令超时|^工具返回错误：/m.test(result)
             || /^退出码 [1-9]\d*/m.test(result)
           const durationMs = Date.now() - startedAt
@@ -876,7 +1086,7 @@ export class Agent {
           const entry = this._timeline.find(item => item.kind === 'tool' && item.id === call.id)
           if (entry) {
             entry.status = isError ? 'error' : 'done'
-            entry.result = truncate(result, 12000)
+            entry.result = truncate(result, 12000) + (addNudge ? '\n' + stallNudge : '')
             entry.isError = isError
             entry.durationMs = durationMs
             entry.finishedAt = finishedAt

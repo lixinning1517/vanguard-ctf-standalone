@@ -10,7 +10,7 @@
 - MCP：`host/mcp.mjs` 以 stdio 方式拉起 `vanguard_mcp.py`，暴露 28 个 `vanguard_ctf_*` 工具
 - skills：`skill({name})` 读取 `SKILL.md`，`skill({name, reference})` 读取参考卡（`guosai-2026` / `ctf-mobile`）
 
-## 现代桌面工作台（0.2.x）
+## 现代桌面工作台（0.3.x）
 
 - 新的主界面位于 `/`，技术栈为 React 18 + TypeScript + Vite，源码在 `web/`，构建产物在 `host/ui/app/`。旧工作台保留在 `/legacy`，左侧栏的「高级工作台」会在独立的 Electron 窗口打开它。
 - 产品层工作空间注册表保存在 `<VANGUARD_HOME>/app-workspaces.json`；每个工作空间选择的本地目录仍然保存 vanguard 的 `.ctf/state.json`、`CTF/`、`理论题/`、`最终题解wp/`。旧版单根目录 pointer + state 数据会自动迁移为默认工作空间。
@@ -18,7 +18,22 @@
 - 独立会话工作目录通过兼容服务 `workingDirectory` 绑定并按 Agent 持久化；时间线、流式事件、输入/输出 Token、活跃时长、题目活动摘要和会话模型都来自真实运行数据。
 - 工作空间切换采用安全策略：有运行中/启动中任务时拒绝切换并保持任务运行；不跨工作空间并发执行。删除工作空间时可选择只移除应用记录，或输入名称确认后删除 Vanguard 受管目录（不删除工作空间根目录）。
 - 从 0.2.1 起，解题 Agent **默认没有每轮步数上限**：不再在 80 次模型调用后自动结束本轮；只有模型自行结束、用户暂停/停止或模型异常时才停下。仅在显式设置 `VANGUARD_MAX_STEPS` 时启用测试用途的步数护栏。
+- 从 0.3.0 起提供工具使用增强与可选 Linux 执行沙盒，见下文；未启用沙盒时行为与 0.2.x 的本地执行完全兼容。
 - 详细设计、API、迁移说明、已知边界与完整截图见 [docs/UI_V2.md](../docs/UI_V2.md)。
+
+## 工具使用增强（0.3.0）
+
+- **启动环境实况探针**：宿主启动后实测 MCP、Python `-I` 依赖、WSL 分发版、远端节点、离线武器库，结果写入 `/health` 的 `env` 字段并注入解题系统提示。WSL、远端节点和武器库未就绪时不再向模型宣称可用。
+- **MCP 相对路径与错误引导**：`vanguard_ctf_*` 的 `file/out/out_dir/dir/stage/script/pull_dst/wordlist/...` 参数会按当前题目目录解析为绝对路径（并拒绝越界）；缺可选库或 WSL 不可用时，错误回执附带明确的替代路径提示。
+- **Router 修正**：`bin_inspect → bin_analyze`、`misc_img_deep → misc_image_deep`、`misc_text_steg → misc_text_decode`，所有 `firstTools` 输出为 `vanguard_ctf_*`；外部 DSH 技能名归一化为真实存在的 `guosai-2026` / `ctf-mobile`。
+- **独立解题提示词**：挑战型 Agent 使用 `dsh-guosai-preset/persona.standalone-solver.md`（与 DSH 共享人设分离），挑战首轮提示词包含目录契约、专武确定的参数示例、真实参考卡调用、公平竞赛边界与“先上报 Flag、后整理 wp”的交付顺序。
+- **0 步自动预分诊**：首次启动带附件的题目时，宿主在首个模型调用前真实调用 `triage_file`，压缩包还会调用 `unpack_archive`（输出到 `分析/unpack`）；结果截断后注入首轮题面。
+- **停滞唤醒**：连续 12 / 28 步只使用 `bash` 或 `write_file`、尚未读 `skill` 且未上报 Flag 时，宿主在工具结果末尾追加战术督导提醒，建议读参考卡并用 `case_board` 记录已排除假设；同一会话最多两次。
+- **本地 PowerShell 输出**：`bash` 的 PowerShell 包装关闭 Progress 流并剥离 CLIXML，减少进度噪声与假报错；WSL 错误输出按 UTF-16LE 正确解码。
+
+Linux 执行沙盒（Docker / WSL2+bwrap / local 回退）、`/work` 路径、断网策略与构建方法见 [sandbox/README.md](../sandbox/README.md)。
+
+> 工具审计复核（包括对 0.2.1 实测统计中“MCP 6 种 / 全部 10 种工具”的修正）见 [docs/TOOL_USAGE_AUDIT.md](../docs/TOOL_USAGE_AUDIT.md)。
 
 ## 运行
 
@@ -150,10 +165,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
 
 # 构建安装包（先打包便携版，再压缩并嵌入安装器）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
-# 产物：dist\VanguardCTF-Setup-0.2.1.exe
+# 产物：dist\VanguardCTF-Setup-0.3.0.exe
 
 # 静默安装（可选）
-dist\VanguardCTF-Setup-0.2.1.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
+dist\VanguardCTF-Setup-0.3.0.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
 ```
 
 说明：
@@ -199,6 +214,8 @@ npm run typecheck:web
 npm run build:web
 npm run test:workspaces
 npm run test:no-limit
+npm run test:tools
+npm run test:sandbox
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
@@ -206,5 +223,7 @@ npm run test:ui:nomodel
 npm run test:electron:v2
 npm run test:llm:real   # 需要 DEEPSEEK_API_KEY；使用合成题目的可选真实模型冒烟
 ```
+
+需要复现纯本地回归时设置 `$env:VANGUARD_SANDBOX='local'`；否则 0.3.0 会在检测到 Docker 镜像或 `vanguard-ctf-box` WSL2 发行版时启用沙盒。`test:sandbox` 在没有后端的机器上会明确跳过真实隔离检查，但始终验证 Docker/WSL 参数组成与本地回退。
 
 构建便携版/安装包时，`scripts/build-portable.ps1` 会先运行 `npm run build:web`，再把 `host/ui/app` 一起放入产物。

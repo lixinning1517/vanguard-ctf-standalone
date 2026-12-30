@@ -104,7 +104,7 @@ try {
   if (!sessionA.data.ok || !Array.isArray(sessionA.data.timeline) || sessionA.data.timeline.length < 2) throw new Error('session timeline missing')
   if (!sessionA.data.timeline.some(item => item.kind === 'assistant') || !sessionA.data.timeline.some(item => item.kind === 'turn-end')) throw new Error('timeline missing assistant/turn-end')
   // The controller's initial solving prompt is internal and must not be exposed as a user chat message.
-  if (sessionA.data.timeline.some(item => item.kind === 'user' && /你是 DSH CTF 模式/.test(item.text || ''))) throw new Error('internal prompt leaked into the timeline')
+  if (sessionA.data.timeline.some(item => item.kind === 'user' && /你是 (?:DSH|Vanguard) CTF (?:模式|独立解题会话)/.test(item.text || ''))) throw new Error('internal prompt leaked into the timeline')
   const events = await probe
   if (!events.some(item => item.event === 'ready') || !events.some(item => item.event === 'state')) throw new Error('host SSE did not deliver ready/state events')
 

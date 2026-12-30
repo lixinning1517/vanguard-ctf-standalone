@@ -1,6 +1,8 @@
-# Vanguard CTF 0.2.x — 工作空间、题目与独立会话工作台
+# Vanguard CTF 0.3.x — 工作空间、题目与独立会话工作台
 
 > **0.2.1**：移除解题 Agent 的默认每轮步数上限。默认情况下 Agent 会持续运行到模型自行结束、用户暂停/停止或模型异常；`VANGUARD_MAX_STEPS` 仅作为开发/测试可选的显式护栏，未设置时不限步。
+
+> **0.3.0**：增加工具使用增强（启动环境实况探针、MCP 相对路径解析与错误提示、Router 名称/技能对齐、独立解题人设与提示词、0 步自动预分诊、停滞唤醒）和可选 Linux 执行沙盒（Docker / WSL2+bwrap，失败时本地回退）。详见 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md) 与 [../sandbox/README.md](../sandbox/README.md)。
 
 本次升级保留独立宿主、Agent 运行时、Electron 外壳和 vanguard 高级能力，新增了产品级的工作空间层与一套 React + TypeScript + Vite 桌面工作台。旧工作台仍可通过 `/legacy` 或「高级工作台」入口打开。
 
@@ -134,6 +136,8 @@ npm run typecheck:web
 npm run build:web
 npm run test:workspaces
 npm run test:no-limit
+npm run test:tools
+npm run test:sandbox
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
@@ -142,9 +146,12 @@ npm run test:electron:v2
 npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 ```
 
+纯本地回归建议先设置 `$env:VANGUARD_SANDBOX='local'`；否则安装并构建了沙盒镜像的机器会自动启用沙盒。
+
 本次实际结果（2026-12-30 至 2026-12-31）：
 
 - 0.2.1 最终代码复跑（2026-12-31）：`typecheck:web`、`test:workspaces`、`test:migration`、`test:no-limit`、三项浏览器 E2E 与打包版 Electron 冒烟全部通过。
+- 0.3.0 工具增强复跑：`typecheck:web`、`test:mcp`、`test:workspaces`、`test:no-limit`、`test:migration`、`test:tools`、`test:sandbox`（本机无 Docker/WSL 后端，真实隔离检查显示 SKIPPED）、会话持久化与三项浏览器 E2E 均通过；新增测试的覆盖内容见下文与 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md)。
 - `tsc --noEmit`：通过。
 - `test:workspaces`：通过。覆盖双工作空间、真实并发保护、输入/输出 Token、SSE ready/state、重启恢复、题目导出、归档、删除工作空间与本地受管目录。
 - `test:no-limit`：通过。模拟 85 次工具调用后给出最终回答（共 86 次模型调用），默认配置下没有被 80 步上限截断；`VANGUARD_MAX_STEPS` 只在显式配置时启用。
@@ -154,6 +161,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - `test:ui:nomodel`：通过，0 控制台错误。无 API Key 时显示模型未配置提醒；开始任务会引导到模型设置，并显示「尚未配置 Key」。
 - `test:electron:v2`：开发态、打包后的便携版 `release/VanguardCTF/VanguardCTF.exe`、以及静默安装到临时目录的安装版均通过。Electron 窗口加载、preload 桥接（选择目录/打开目录/打开旧工作台）、创建工作空间和题目、旧高级工作台新窗口均可工作，0 控制台错误；安装版临时目录在测试后已清理。0.2.1 打包版于 2026-12-31 复跑通过（`ELECTRON_V2_PASS`，0 控制台错误）。
 - `scripts/build-installer.ps1`：成功构建 `dist/VanguardCTF-Setup-0.2.1.exe`（约 216.4 MB，SHA-256 `05ECC81DE32797209F962A78B000D32ACB15271E4096E89F3121CFD526FCA8CB`），便携版与安装包均包含新 UI 和桌面 preload。
+- `scripts/build-installer.ps1`：0.3.0 成功构建 `dist/VanguardCTF-Setup-0.3.0.exe`（约 216.4 MB，SHA-256 `F80A3F4FB553525A13C3DAE573A882F71E0D5EC40DFB3929F15A3F5AAE46BA97`）；便携版 `release/VanguardCTF` 的版本为 0.3.0，`resources/app/sandbox` 已包含 Dockerfile/README/build-rootfs 脚本。打包版 Electron 冒烟通过（`ELECTRON_V2_PASS`，0 控制台错误，`docs/screenshots/17-electron-desktop.png` 已更新）。
 - `real-llm-smoke.mjs`（真实 DeepSeek，可选）：通过。用一道合成 Base64 题目确认真实模型、工具调用、flag 上报、时间线、输入/输出 Token 统计在 0.2.x 下均正常；该测试只生成临时工作空间，不接触真实比赛数据。自动化 UI 截图仍来自脚本化模型以保持可重复和零额度消耗。
 
 ### 0.2.1 取消步数上限的真实题目验证
@@ -166,6 +174,24 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - 独立复验：Misc 的题解、`本题flag.txt` 与重组流一致；Crypto 的 `solve.py` 重新计算得到已记录 Flag；Reverse 的 `unpack_and_find_flag.py --native` 复跑通过（输入 Flag 时程序输出 `success`）。
 - 结论：不设步数上限后，两个原本被 80 步截断的会话在保留历史上下文的情况下继续推进并完成。结果仅本地判定，未提交 PolarCTF。
 - 逐题工具调用、Skill 读取（三道题均为 0 次）、耗时、Token/费用估算与错误日志见实测目录中的脱敏运行报告 `RUN-REPORT-2026-12-31.md`（完整明细另存为同名 JSON 与 `tool-calls-2026-12-31.csv`）；结果摘要见同目录 `EVALUATION-0.2.1.md`。
+
+### 0.3.0 工具使用增强与 Linux 沙盒
+
+针对 0.2.1 审计中暴露的“专用工具低使用率、MCP 相对路径失败、缺库后弃用、提示词错名、0 步没有预分诊”等问题，0.3.0 落地了：
+
+- 启动环境实况探针（`host/env-probe.mjs`）：实测 MCP、Python `-I` 依赖、WSL、远端节点与离线武器库；不可用能力不写入提示词，结果同时暴露在 `/health` 的 `env` 字段。
+- MCP 路径与错误提示：`host/agent.mjs` 转发前调用 `host/paths.mjs` 解析题目内路径；缺可选库、WSL 不可用等情况追加替代方案提示。
+- Router 输出统一为真实 `vanguard_ctf_*` 工具名与 `guosai-2026` / `ctf-mobile` 技能；外部审计中“MCP 6 种 / 全部 10 种工具”的误记已复核修正为 **7 种 MCP（7/28）、8 种专用工具（8/32）、11 种全部工具（11/37）**，详见 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md)。
+- 挑战型 Agent 使用独立人设 `dsh-guosai-preset/persona.standalone-solver.md`；首轮题面给出首步动作、精确工具调用示例、真实参考卡调用与交付顺序。
+- 首次启动带附件的题目时，宿主 0 模型步自动运行 `triage_file`（压缩包另跑 `unpack_archive` 到 `分析/unpack`）并将截断结果注入首轮题面。
+- 连续 12 / 28 步只使用通用 bash/write_file、未读 skill 且未上报 Flag 时，工具结果末尾追加停滞唤醒提醒（同一会话最多 2 次）。
+- 可选 Linux 沙盒（`host/sandbox.mjs`）：Docker（默认镜像 `vanguard-ctf-sandbox:0.3`）或 WSL2 专属发行版 + bwrap；bash 与每道题的 `vanguard_ctf_*` MCP 在同一 `/work` 命名空间；只挂载题目目录与只读预设，静态题断网；两后端不可用时回退本地执行。构建与安全边界见 [../sandbox/README.md](../sandbox/README.md)。
+
+0.3.0 自动化新增：
+
+- `test:tools`（`TOOL_ENHANCEMENT_PASS`）：Router 归一化、MCP 路径与缺库提示、启动探针、真实 MCP 自动预分诊（含 ZIP 解包）、新系统/首轮提示词、停滞唤醒 12/28 阈值，以及沙盒模式提示词显示 `/work`。
+- `test:sandbox`：验证本地回退、Docker/WSL 命令与挂载参数、自定义 MCP 启动器。**本机没有 Docker 镜像或 WSL 分发版，真实隔离检查明确跳过**；需在具备后端的机器上补跑 `sandbox-smoke-test.mjs` 的真实 `/work` 可见性、宿主盘符不可见、沙盒 venv 依赖和沙盒内 MCP 调用。
+- 0.3.0 **尚未**重新用真实 DeepSeek 运行三道 PolarCTF 题；0.2.1 的真实运行数据见前文与 `EVALUATION-0.2.1.md`，不能把 0.2.1 的指标当作 0.3.0 的复测结果。
 
 ### 关于测试数据
 

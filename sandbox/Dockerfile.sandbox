@@ -1,0 +1,43 @@
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Core Linux CTF toolchain + bubblewrap for the WSL2/bwrap backend.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash ca-certificates curl file git jq procps psmisc tini \
+    bubblewrap socat netcat-openbsd openssh-client \
+    build-essential gdb gdbserver patchelf elfutils binutils-multiarch \
+    radare2 upx-ucl binwalk foremost tshark tcpdump sqlite3 \
+    7zip unzip zip xz-utils bzip2 zstd qpdf exiftool \
+    zbar-tools tesseract-ocr pngcheck xxd bc \
+    libgmp-dev libmpfr-dev libmpc-dev libssl-dev libffi-dev \
+    python3 python3-venv python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Dedicated Python environment for ctfkit / misckit / lattice_math / MCP tools.
+RUN python3 -m venv /opt/vanguard-venv \
+    && /opt/vanguard-venv/bin/pip install --upgrade pip setuptools wheel \
+    && /opt/vanguard-venv/bin/pip install \
+       dpkt scapy lief pefile pyelftools capstone unicorn keystone-engine \
+       pwntools z3-solver gmpy2 sympy numpy scipy \
+       pycryptodome cryptography py7zr rarfile oletools pdfplumber \
+       pillow qrcode pypng requests httpx pyyaml
+
+ENV PATH="/opt/vanguard-venv/bin:${PATH}"
+
+# If exported to a WSL rootfs, never auto-mount the host C:/D: drives.
+RUN printf "[automount]\nenabled = false\nmountFsTab = false\n[interop]\nenabled = false\nappendWindowsPath = false\n[user]\ndefault = ctf\n" > /etc/wsl.conf
+
+RUN groupadd -g 1000 ctf && useradd -m -u 1000 -g ctf -s /bin/bash ctf \
+    && mkdir -p /work /opt/vanguard \
+    && chown -R ctf:ctf /work
+
+USER ctf
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sleep", "infinity"]

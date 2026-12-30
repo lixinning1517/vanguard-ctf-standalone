@@ -1,0 +1,99 @@
+# 工具使用审计复核（0.2.1 实测数据）与 0.3.0 改进映射
+
+本文件复核 2026-12-31 的 PolarCTF 三题实测（Vanguard CTF Standalone **0.2.1** 源码基线、运行期 `/health` 为 0.2.0 旧包，模型 `deepseek-chat` → 实际 `deepseek-flash`，三题均本地解出，未提交平台）。原始数据来自：
+
+- `RUN-REPORT-2026-12-31.json` / `.md`
+- `tool-calls-2026-12-31.csv`
+- 三题会话的 `usage` 与 `toolCalls` 记录
+
+> 这是 **0.2.1 历史运行** 的审计复核。0.3.0 的改进已在本地自动化中验证，**尚未完成 0.3.0 的真实 DeepSeek 复测**，也尚未在装有 Docker/WSL2 后端的机器上完成真实沙盒隔离验收。
+
+## 1. 核心问题的明确答案
+
+210 次模型调用中，**15 次（7.14%）真正发起了 Vanguard 独有工具的调用**；其中 **9 次（4.29%）执行成功**。按“是否产生实质贡献”的人工判断，为 **6~7 次（2.86%~3.33%）**：
+
+| 口径 | 次数 / 210 次模型调用 | 说明 |
+| --- | ---: | --- |
+| 发起 Vanguard 独有工具调用 | **15（7.14%）** | `vanguard_ctf_*` MCP 12 次 + `ctf_report_flag` 3 次；`skill` 0 次 |
+| Vanguard 独有工具调用成功 | **9（4.29%）** | MCP 6 次成功 + `ctf_report_flag` 3 次成功；MCP 6 次失败 |
+| 刚性实质有效（审计判断） | **6（2.86%）** | `ctf_report_flag`×3（交付闭环）+ `unpack_archive`×2 + `bin_analyze`×1 |
+| 含边缘排除（审计判断） | **6~7（2.86%~3.33%）** | 另加 `misc_text_decode`×1（排除隐写，但高分候选有误导） |
+| 不含 `ctf_report_flag` 的分析类专武 | **12 次尝试（5.71%）/ 6 次成功（2.86%）/ 3~4 次实质有效** | 分析类刚性有效：`unpack_archive`×2 + `bin_analyze`×1；另 1 次边缘 |
+
+来源：204 条工具调用逐条统计；模型调用 = 189 次通用工具步骤（90.00%）+ 15 次 Vanguard 专用工具步骤（7.14%）+ 6 次纯文本结轮（2.86%），合计 210。每个工具步骤均只有 1 次工具调用。
+
+## 2. 分工具统计
+
+| 类别 | 暴露种数 | 实际用到种数 | 调用次数 | 占 204 次工具调用 | 占 210 次模型调用 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 通用工具 | 5 | 3 | 189 | 92.65% | 90.00% |
+| ↳ `bash` | 1 | 1 | 156 | 76.47% | 74.29% |
+| ↳ `write_file` | 1 | 1 | 28 | 13.73% | 13.33% |
+| ↳ `web_fetch` | 1 | 1 | 5 | 2.45% | 2.38% |
+| ↳ `read_file` / `list_dir` | 2 | 0 | 0 | 0% | 0% |
+| Vanguard 专用工具 | 32 | **8** | 15 | 7.35% | 7.14% |
+| ↳ MCP `vanguard_ctf_*` | 28 | **7** | 12 | 5.88% | 5.71% |
+| ↳ 控制器 `ctf_report_flag` | 3 中的 1 | 1 | 3 | 1.47% | 1.43% |
+| ↳ `skill` | 1 | 0 | 0 | 0% | 0% |
+| 合计 | 37 | **11（29.73%）** | 204 | 100% | 97.14%（余 2.86% 为纯文本） |
+
+MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`×2、`bin_analyze`×1、`misc_text_decode`×1、`doctor_arsenal`×1、`remote_server_ops`×1。**未调用的 MCP 工具为 21 / 28（75.00%）**。`bash` 参数中没有直接调用 `ctfkit.py` / `lattice_math.py` / `misckit.py` / `kbkit.py` / `reconkit.py` 的命令（0 次）。
+
+## 3. 对外部审计的修正
+
+外部审计报告（0.2.1 版本）在 §2.2 表中把“实际触发的 MCP 工具”写为 6 种、把全部实际使用工具写为 10 种（27.03%）；其 §3.1 脚注已改口为 7 种 MCP 工具，但表格与总数未同步。根据原始 JSON 逐条核对：
+
+- 实际使用 MCP 工具 **7 / 28（25.00%）**，调用 12 次；未使用 **21 种**（不是 22 种）。
+- 实际使用 Vanguard 专用工具 **8 / 32**（7 个 MCP + `ctf_report_flag`）。
+- 实际使用全部工具 **11 / 37（29.73%）**（另 3 个通用工具：`bash`、`write_file`、`web_fetch`）。
+- 原审计中的 210 次模型调用、204 次工具调用、27 条工具级错误、177 条成功、6 次纯文本结轮，以及 15 次专用调用、9 次成功的统计与原始数据一致。
+- 15 次专用调用中 MCP 为 12 次：6 成功 / 6 失败（成功率 50.00%）；控制器 `ctf_report_flag` 3 次全部成功。
+
+## 4. Skill 与知识库
+
+- `skill` 工具 **0 次**；`SKILL.md` 或参考卡的直接文件读取 **0 次**；`bash` 绕过 `skill` 读取技能目录 **0 次**。
+- `kb_lookup`/CVE/PoC/Nuclei/知识库检索 **0 次**；`doctor_arsenal(view="arsenal")` **1 次**，返回可用 0 / 共 77（外部工具未配置）。
+- 宿主确实在系统提示中注入了 `guosai-2026`（18 份参考卡）与 `ctf-mobile`，但 Agent 没有读取。
+
+## 5. 成功率与异常率
+
+| 分组 | 调用 | 成功 | 错误 | 成功率 | 异常率 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 全部工具 | 204 | 177 | 27 | 86.76% | 13.24% |
+| 通用工具 | 189 | 168 | 21 | 88.89% | 11.11% |
+| Vanguard 专用工具 | 15 | 9 | 6 | 60.00% | 40.00% |
+| ↳ MCP | 12 | 6 | 6 | 50.00% | 50.00% |
+| ↳ `ctf_report_flag` | 3 | 3 | 0 | 100.00% | 0% |
+
+27 条错误全部是工具级错误，模型级错误 0 条、宿主 stderr 0 字节；三题均在后续步骤恢复并解出。外部审计把这些错误按工程根因重新归类（宿主/运行时缺陷 14、环境探测 2、模型脚本试错/网络 11）；该归类属于分析判断，不是原始字段。0.2.1 的原始 error 分类为脚本运行异常、PowerShell 非零退出、WSL、路径、Python 语法和网络抓取等。
+
+## 6. 0.3.0 的针对性改进
+
+对应外部审计与《改进框架》的四项 P0 和 P1：
+
+| 问题 | 0.3.0 改动 |
+| --- | --- |
+| MCP 子进程 cwd 不匹配导致相对路径失败 | `host/paths.mjs` 在 Agent 转发 `vanguard_ctf_*` 前将本地路径参数解析为题目目录内绝对路径；沙盒模式下再改写为 `/work/...` |
+| 相对路径/缺库/WSL 失败后直接弃用专武 | MCP 错误回执追加缺库与 WSL 不可用提示；错误不会移除其他专武的可用性 |
+| 模型不知道环境真实能力 | 启动环境探针实测 WSL、远端节点、武器库、Python 依赖并注入 `/health` 和系统提示；不可用能力不再被当作可用能力描述 |
+| Router 幽灵工具名和外部技能名 | Router 输出统一的 `vanguard_ctf_*` 名称与 `guosai-2026` / `ctf-mobile`；提示词给出精确的参数示例和参考卡调用 |
+| 模型一开局全手写 | 独立解题系统提示要求“专武定型 → 手写收口 → 受阻读卡”；首轮题面给出首步动作、目录契约与真实工具调用 |
+| 长程只刷 bash / Python | 连续 12 / 28 步通用步骤后追加停滞提醒，建议读参考卡并用 case board 排重；同一会话最多 2 次 |
+| MCP 依赖不全 | 可选 Linux 沙盒镜像内置 `/opt/vanguard-venv`（dpkt/lief/unicorn/capstone/gmpy2/z3 等），沙盒内 MCP 与 bash 共享 `/work`；宿主模式继续探测并提示缺库 |
+| PowerShell/CLIXML 噪声、WSL 乱码 | PowerShell 关闭进度流并清理 CLIXML；WSL 子进程输出按 UTF-16LE/UTF-8 自动解码 |
+| 静态题搜索风险 | 系统与首轮提示词明确禁止搜索引擎检索本题/历届公开 WP；静态题的 Linux 沙盒 bash 断网；`web_fetch` 仍是宿主工具，由行为规则约束 |
+
+实现入口：`host/agent.mjs`、`host/context.mjs`、`host/env-probe.mjs`、`host/paths.mjs`、`host/mcp.mjs`、`host/sandbox.mjs`、`dsh-ctf/lib/router.js`、`dsh-ctf/lib/controller.js`、`dsh-guosai-preset/persona.standalone-solver.md`。
+
+## 7. 0.3.0 验证状态
+
+已通过（本机，`VANGUARD_SANDBOX=local`）：
+
+- `npm run test:tools`：Router/路径/环境探针/自动预分诊/提示词/停滞唤醒/MCP 集成（`TOOL_ENHANCEMENT_PASS`）。
+- `npm run test:sandbox`：本地回退、Docker run 挂载与断网参数、WSL2+bwrap 命令组合、自定义 MCP 启动器（`SANDBOX_SMOKE_LOCAL_FALLBACK_PASS`）。
+- 既有回归：`test:mcp`、`test:no-limit`、`test:workspaces`、`test:migration`、会话持久化、`typecheck:web` 与三项浏览器 E2E 均通过。
+
+**未完成/需在具备后端的机器上验证**：
+
+- 本机没有 Docker 镜像，也没有 WSL 分发版；`npm run test:sandbox` 的真实隔离部分明确显示 `SKIPPED`。需要 `docker build -t vanguard-ctf-sandbox:0.3 -f sandbox/Dockerfile.sandbox sandbox/` 或导入 `vanguard-ctf-box` 后再跑一遍，验证 `/work` 可见、宿主盘符不可见、沙盒 venv 依赖完整和沙盒内 MCP 调用。
+- 0.3.0 尚未重新用真实 DeepSeek 跑三题；因此不能声称新版本已经达到“MCP 成功率 >95%、步数显著下降”的复测指标。0.3.0 的自动化测试仅验证逻辑与参数，不替代真实模型行为测试。

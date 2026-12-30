@@ -4,9 +4,13 @@ import path from 'node:path'
 
 /** Minimal stdio MCP client (newline-delimited JSON-RPC 2.0). */
 export class McpClient {
-  constructor({ script, python, home, logFile, timeoutMs = 180000 }) {
+  constructor({ script, python, home, logFile, timeoutMs = 180000, command, args, cwd, env }) {
     this.script = script
     this.python = python || 'python'
+    this.command = command || ''
+    this.args = Array.isArray(args) ? args : null
+    this.cwd = cwd || ''
+    this.customEnv = env && typeof env === 'object' ? env : null
     this.home = home
     this.logFile = logFile
     this.timeoutMs = timeoutMs
@@ -39,9 +43,14 @@ export class McpClient {
   _launch() {
     return new Promise((resolve, reject) => {
       let settled = false
-      const child = spawn(this.python, ['-I', this.script], {
-        cwd: path.dirname(this.script),
-        env: { ...process.env, DSH_HOME: this.home, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+      const custom = Boolean(this.command || this.args)
+      const command = this.command || this.python
+      const args = this.args || ['-I', this.script]
+      const child = spawn(command, args, {
+        cwd: this.cwd || (this.script ? path.dirname(this.script) : undefined),
+        env: custom
+          ? { ...process.env, ...(this.customEnv || {}) }
+          : { ...process.env, DSH_HOME: this.home, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })

@@ -1927,6 +1927,23 @@ def _list_pulled_files(base_dir: Path, entry_name: str) -> list[dict]:
     return out
 
 
+def _decode_wsl_output(raw) -> str:
+    """Decode wsl.exe output; Windows' wsl.exe errors are UTF-16LE."""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    data = bytes(raw)
+    if not data:
+        return ""
+    if b"\x00" in data:
+        try:
+            return data.decode("utf-16-le", errors="replace")
+        except Exception:
+            pass
+    return data.decode("utf-8", errors="replace")
+
+
 def wsl_probe(distro: str = "Kali-Linux", timeout: float = 20.0) -> dict:
     """Fast non-interactive capability probe inside WSL-Kali via stdin script."""
     probe_lines = [
@@ -1961,8 +1978,8 @@ def wsl_probe(distro: str = "Kali-Linux", timeout: float = 20.0) -> dict:
             timeout=t_lim + 10,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-        out_txt = r.stdout.decode("utf-8", errors="replace")
-        err_txt = r.stderr.decode("utf-8", errors="replace")
+        out_txt = _decode_wsl_output(r.stdout)
+        err_txt = _decode_wsl_output(r.stderr)
         if r.returncode != 0 or "__VANGUARD_WSL_PROBE__" not in out_txt:
             return {
                 "ok": False,
@@ -2109,13 +2126,13 @@ def wslrun(
             )
             rc = int(r.returncode)
             timed_out = rc == 124
-            out_txt = r.stdout.decode("utf-8", errors="replace")
-            err_txt = r.stderr.decode("utf-8", errors="replace")
+            out_txt = _decode_wsl_output(r.stdout)
+            err_txt = _decode_wsl_output(r.stderr)
         except subprocess.TimeoutExpired as exc:
             rc = 124
             timed_out = True
-            out_txt = (exc.stdout or b"").decode("utf-8", errors="replace") if isinstance(exc.stdout, (bytes, bytearray)) else str(exc.stdout or "")
-            err_txt = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, (bytes, bytearray)) else str(exc.stderr or "")
+            out_txt = _decode_wsl_output(exc.stdout)
+            err_txt = _decode_wsl_output(exc.stderr)
         except Exception as exc:
             return {
                 "ok": False,
@@ -2156,7 +2173,7 @@ def wslrun(
                     timeout=t_lim + 10,
                 )
                 if rp.returncode != 0:
-                    pull_error = rp.stderr.decode("utf-8", errors="replace").strip() or f"pull exit {rp.returncode}"
+                    pull_error = _decode_wsl_output(rp.stderr).strip() or f"pull exit {rp.returncode}"
                     rc = int(rp.returncode)
                 else:
                     entry_name = psrc_wsl.rstrip("/").rsplit("/", 1)[-1]

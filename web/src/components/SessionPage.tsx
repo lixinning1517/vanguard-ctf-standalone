@@ -44,7 +44,7 @@ function fallbackEntriesFromMessages(snapshot: SessionSnapshot): TimelineEntry[]
   const tools = new Map<string, TimelineTool>()
   for (const message of snapshot.messages || []) {
     if (message.role === 'user') {
-      if (!/^你是 DSH CTF 模式中的独立解题会话。|^请基于本会话已有分析继续推进解题|^flag 已记录为本题解出/.test(message.content || '')) {
+      if (!/^你是 DSH CTF 模式中的独立解题会话。|^你是 Vanguard CTF 独立解题会话|^请基于本会话已有分析继续推进解题|^flag 已记录为本题解出/.test(message.content || '')) {
         entries.push({ kind: 'user', seq: ++seq, at: '', id: `legacy_user_${seq}`, text: message.content || '' })
       }
     } else if (message.role === 'assistant') {

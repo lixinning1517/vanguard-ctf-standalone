@@ -83,6 +83,13 @@ export async function startHost(options = {}) {
   } catch (error) {
     console.error('[host] MCP vanguard_ctf failed to start:', error?.message ?? error)
   }
+  try {
+    const probe = await context.refreshEnvProbe()
+    console.log(`[host] env probe: WSL=${probe.wsl.available ? probe.wsl.distro : 'unavailable'} remoteNodes=${probe.remote.count} arsenal=${probe.arsenal.available ?? '?'}/${probe.arsenal.total ?? '?'} pythonMissing=${probe.python.missing.join(',') || 'none'}`)
+  } catch (error) {
+    console.error('[host] env probe failed:', error?.message ?? error)
+  }
+  console.log(`[host] sandbox: ${context.sandbox?.describe?.().mode || 'local'}${context.sandbox?.describe?.().reason ? ' (' + context.sandbox.describe().reason + ')' : ''}`)
 
   function json(res, status, value) {
     if (res.headersSent) return
@@ -482,6 +489,7 @@ export async function startHost(options = {}) {
         return
       }
       if (req.method === 'GET' && url.pathname === '/health') {
+        const env = context.envProbe
         json(res, 200, {
           ok: true,
           name: 'vanguard-ctf-standalone',
@@ -491,6 +499,17 @@ export async function startHost(options = {}) {
           routes: context.routes.map(r => r.path),
           model: context.llm.currentSelection(),
           mcp: { ready: context.mcp.ready, tools: context.mcp.tools.length },
+          sandbox: context.sandbox?.describe?.() || null,
+          env: env ? {
+            wslAvailable: Boolean(env.wsl.available),
+            wslDistro: env.wsl.distro,
+            remoteNodes: env.remote.count,
+            arsenalAvailable: env.arsenal.available,
+            arsenalTotal: env.arsenal.total,
+            pythonMissing: env.python.missing,
+            mcpReady: Boolean(env.mcp.ready),
+            probedAt: env.generatedAt,
+          } : null,
         })
         return
       }

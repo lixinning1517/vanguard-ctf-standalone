@@ -584,6 +584,23 @@ def _decode_qr_from_pil(im) -> list[dict]:
         return []
 
 
+def _decode_wsl_bytes(raw) -> str:
+    """Decode wsl.exe output; Windows' wsl.exe errors are UTF-16LE."""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    data = bytes(raw)
+    if not data:
+        return ""
+    if b"\x00" in data:
+        try:
+            return data.decode("utf-16-le", errors="replace")
+        except Exception:
+            pass
+    return data.decode("utf-8", errors="replace")
+
+
 # --------------------------------------------------------------------------- #
 # doctor
 # --------------------------------------------------------------------------- #
@@ -672,9 +689,9 @@ def cmd_doctor(_args) -> int:
         )
         r = subprocess.run(
             ["wsl", "-d", "Kali-Linux", "--", "bash", "-lc", wsl_cmd],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, timeout=30,
         )
-        lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in _decode_wsl_bytes(r.stdout).splitlines() if ln.strip()]
         if "__PYLIBS__" in lines:
             idx = lines.index("__PYLIBS__")
             wsl_tools = lines[:idx]

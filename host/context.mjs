@@ -6,6 +6,8 @@ import { LocalLlm } from './llm.mjs'
 import { Agent } from './agent.mjs'
 import { McpClient } from './mcp.mjs'
 import { defaultPython } from './config.mjs'
+import { probeHostEnvironment } from './env-probe.mjs'
+import { SandboxManager } from './sandbox.mjs'
 import { WorkspaceStore } from './workspaces.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -133,6 +135,7 @@ export function createHostContext({ home }) {
     home,
     logFile: path.join(home, 'logs', 'mcp.log'),
   })
+  const sandbox = new SandboxManager({ forkRoot, home, preferredMode: process.env.VANGUARD_SANDBOX || 'auto' })
 
   const workspaceRegistry = {
     list: () => [...workspaces.values()],
@@ -239,6 +242,10 @@ export function createHostContext({ home }) {
   } catch {
     systemPrompt = '你是面向全赛制 CTF 的高效解题 Agent。'
   }
+  let solverPersonaTemplate = ''
+  try {
+    solverPersonaTemplate = fs.readFileSync(path.join(forkRoot, 'dsh-guosai-preset', 'persona.standalone-solver.md'), 'utf8')
+  } catch { /* legacy fallback: Agent will use the old system prompt */ }
 
   const services = {
     agents,
@@ -252,6 +259,7 @@ export function createHostContext({ home }) {
     llm,
     agentDefaultModel,
     mcp,
+    sandbox,
   }
 
   const context = {
@@ -259,6 +267,27 @@ export function createHostContext({ home }) {
     home,
     root: null,
     systemPrompt,
+    solverPersonaTemplate,
+    toolsDir: path.join(forkRoot, 'dsh-guosai-preset', 'tools'),
+    refsDir: path.join(forkRoot, 'dsh-guosai-preset', 'skills', 'guosai-2026', 'references'),
+    pythonExe: defaultPython(forkRoot),
+    /** Filled by refreshEnvProbe() after MCP is ready (host startup). */
+    envProbe: null,
+    envSummary() {
+      return context.envProbe?.summary || '（启动环境探测尚未完成；以工具实际返回为准）'
+    },
+    async refreshEnvProbe() {
+      const probe = await probeHostEnvironment({
+        forkRoot,
+        home,
+        python: context.pythonExe,
+        mcp,
+        controller: context.controller || null,
+      })
+      probe.sandbox = sandbox.describe()
+      context.envProbe = probe
+      return probe
+    },
     maxStepsPerTurn: Number(process.env.VANGUARD_MAX_STEPS || 0),
     maxTokensPerCall: Number(process.env.VANGUARD_MAX_TOKENS || 0) || undefined,
     skillRoot,
@@ -279,6 +308,7 @@ export function createHostContext({ home }) {
     },
     deleteSession(sessionId) {
       if (!sessionId) return false
+      try { byId.get(sessionId)?.dispose?.() } catch { /* ignore */ }
       byId.delete(sessionId)
       try {
         const file = path.join(sessionsDir, String(sessionId).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json')
@@ -307,6 +337,10 @@ export function createHostContext({ home }) {
       for (const item of effects.splice(0)) {
         try { item.disposer?.() } catch { /* ignore */ }
       }
+      for (const agent of [...byId.values()]) {
+        try { agent.dispose?.() } catch { /* ignore */ }
+      }
+      try { sandbox.disposeAll() } catch { /* ignore */ }
     },
   }
 

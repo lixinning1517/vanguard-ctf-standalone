@@ -34,7 +34,7 @@ Rename-Item -LiteralPath $oldExe -NewName 'VanguardCTF.exe'
 $app = Join-Path $out 'resources\app'
 New-Item -ItemType Directory -Force -Path $app | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'package.json') -Destination (Join-Path $app 'package.json') -Force
-foreach ($dir in 'host', 'dsh-ctf', 'dsh-guosai-preset') {
+foreach ($dir in 'host', 'dsh-ctf', 'dsh-guosai-preset', 'sandbox') {
     Copy-Item -LiteralPath (Join-Path $root $dir) -Destination (Join-Path $app $dir) -Recurse -Force
 }
 $runtime = Join-Path $root 'runtime'

@@ -396,6 +396,72 @@ const CATEGORY_FALLBACK = {
   AWDP: { skills: ['awdp'], references: ['universal-ctf.md'], firstTools: ['web_session_audit'], recommendedCompute: 'wsl', strategyHint: '定位漏洞后做最小安全热修复并验证业务可用性。' },
 }
 
+const FIRST_TOOL_ALIASES = {
+  bin_inspect: 'bin_analyze',
+  misc_img_deep: 'misc_image_deep',
+  misc_text_steg: 'misc_text_decode',
+}
+
+/**
+ * The standalone build registers MCP tools under the `vanguard_ctf_` prefix.
+ * Route definitions stay readable with short names; convert them at the output
+ * boundary so every prompt/API consumer sees the names the model can call.
+ */
+export function normalizeStandaloneFirstTools(tools = []) {
+  const out = []
+  for (const raw of Array.isArray(tools) ? tools : []) {
+    const short = String(raw ?? '').trim()
+    if (!short) continue
+    const target = FIRST_TOOL_ALIASES[short] || short
+    const name = target.startsWith('vanguard_ctf_') ? target : `vanguard_ctf_${target}`
+    if (!out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/**
+ * The standalone preset only ships `guosai-2026` (18 references) and
+ * `ctf-mobile`. Convert legacy DSH skill ids into that real skill set.
+ */
+export function normalizeSkillNames(input = [], category = '') {
+  const list = Array.isArray(input) ? input : []
+  const mobile = /mobile/i.test(String(category || ''))
+    || list.some(name => /mobile|android|ios|apk|frida/i.test(String(name)))
+  const out = []
+  if (mobile) out.push('ctf-mobile')
+  out.push('guosai-2026')
+  return out
+}
+
+/**
+ * Turn bare MCP tool mentions in a route hint into the actual tool names
+ * exposed by the standalone host. `tools` is the list of short MCP names
+ * (for example "web_quick_recon").
+ */
+export function prefixKnownToolMentions(text, tools = []) {
+  let out = String(text ?? '')
+  const names = new Set((Array.isArray(tools) ? tools : []).map(String).filter(Boolean))
+  if (!names.size) return out
+  for (const [alias, target] of Object.entries(FIRST_TOOL_ALIASES)) {
+    if (!names.has(target)) continue
+    out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${alias}(?![A-Za-z0-9_])`, 'g'), target)
+  }
+  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`, 'g'), `vanguard_ctf_${name}`)
+  }
+  return out
+}
+
+function normalizeRouteOutput(route, category) {
+  return {
+    ...route,
+    category,
+    skills: normalizeSkillNames(route.skills, category),
+    firstTools: normalizeStandaloneFirstTools(route.firstTools),
+    strategyHint: String(route.strategyHint || '').replace(/\b(bin_inspect|misc_img_deep|misc_text_steg)\b/g, match => FIRST_TOOL_ALIASES[match] || match),
+  }
+}
+
 /**
  * Deep challenge classifier & optimal skill/tool/compute router.
  */
@@ -441,7 +507,7 @@ export function classifyAndRouteChallenge({
   if (bestRule && bestScore >= 2) {
     const outCat = useExplicit ? explicitCat : bestRule.category
     const confidence = Number(Math.min(0.99, bestScore / Math.max(4, totalScore * 0.6)).toFixed(2))
-    return {
+    return normalizeRouteOutput({
       category: outCat,
       archetypeId: bestRule.id,
       archetypeLabel: bestRule.archetypeLabel,
@@ -452,12 +518,12 @@ export function classifyAndRouteChallenge({
       strategyHint: bestRule.strategyHint,
       detectedMagic: magic,
       confidence,
-    }
+    }, outCat)
   }
 
   const fallbackCat = useExplicit ? explicitCat : 'Misc'
   const fb = CATEGORY_FALLBACK[fallbackCat] || CATEGORY_FALLBACK.Misc
-  return {
+  return normalizeRouteOutput({
     category: fallbackCat,
     archetypeId: 'generic',
     archetypeLabel: `${fallbackCat} · 通用分诊`,
@@ -468,7 +534,7 @@ export function classifyAndRouteChallenge({
     strategyHint: fb.strategyHint,
     detectedMagic: magic,
     confidence: 0.3,
-  }
+  }, fallbackCat)
 }
 
 function escapeRegExp(s) {
