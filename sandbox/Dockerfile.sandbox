@@ -2,8 +2,8 @@
 
 # ---------------------------------------------------------------------------
 # Stage 1: build the complete Python CTF venv with all native dependencies.
-# This stage is discarded, so compilers/headers/cmake never reach the final
-# WSL2 rootfs or Docker image.
+# This stage is discarded, so build-only dependencies (cmake, Python dev
+# headers, GMP/MPFR/MPC/OpenSSL headers, etc.) never reach the final image.
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS builder
 

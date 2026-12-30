@@ -5,7 +5,8 @@ name: Build and verify sandbox rootfs
     branches: [main]
     tags: ["v*"]
     paths:
-      - "sandbox/**"
+      - "sandbox/Dockerfile.sandbox"
+      - "sandbox/build-rootfs.ps1"
       - "host/sandbox.mjs"
       - "host/mcp.mjs"
       - "host/mock/sandbox-smoke-test.mjs"
@@ -16,7 +17,8 @@ name: Build and verify sandbox rootfs
       - ".github/workflows/sandbox-rootfs.yml"
   pull_request:
     paths:
-      - "sandbox/**"
+      - "sandbox/Dockerfile.sandbox"
+      - "sandbox/build-rootfs.ps1"
       - "host/sandbox.mjs"
       - "host/mcp.mjs"
       - "host/mock/sandbox-smoke-test.mjs"

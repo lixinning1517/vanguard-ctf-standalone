@@ -586,8 +586,13 @@ export class SandboxManager {
     const script = [
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       "$ErrorActionPreference = 'Stop'",
-      "Start-Process wsl.exe -Verb RunAs -ArgumentList '--install --no-distribution'",
-    ].join('; ')
+      'try {',
+      "  Start-Process wsl.exe -Verb RunAs -ArgumentList '--install --no-distribution'",
+      '} catch {',
+      '  [Console]::Error.WriteLine($_.Exception.Message)',
+      '  exit 1',
+      '}',
+    ].join('\n')
     const result = await this._runPowerShell(script, { timeoutMs: 180000 })
     if (result.timedOut) throw new Error('等待 Windows 提权确认超时（180 秒）')
     if (result.code !== 0) {
