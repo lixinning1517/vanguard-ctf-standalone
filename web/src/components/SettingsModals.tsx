@@ -4,6 +4,7 @@ import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
 import type { ModelSettings, Theme } from '../types'
 import { Alert, Button, Field, Modal, Select, TextInput } from './ui'
+import { SandboxSettingsSection } from './SandboxSupport'
 
 export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const { settings: cachedSettings, refreshSettings, refreshAll, notify } = useApp()
@@ -247,6 +248,7 @@ export function AppSettingsModal({ onClose, onOpenLegacy }: { onClose: () => voi
             ))}
           </div>
         </section>
+        <SandboxSettingsSection />
         <section className="settings-section">
           <div className="settings-section-title">高级功能</div>
           <div className="settings-row">

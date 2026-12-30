@@ -12,6 +12,7 @@ import { ChallengeComposerModal, EditChallengeModal } from './components/Challen
 import { AppSettingsModal, ModelSettingsModal } from './components/SettingsModals'
 import { WorkspaceCreateModal, WorkspaceSettingsModal } from './components/WorkspaceModals'
 import { Spinner, ToastViewport } from './components/ui'
+import { SandboxSupportBanner } from './components/SandboxSupport'
 
 type Route =
   | { view: 'workspace' }
@@ -120,38 +121,41 @@ export default function App() {
         onOpenLegacy={() => { void openLegacy() }}
       />
       <div className="app-main">
-        {fatalError && !activeId ? (
-          <div className="app-fatal">
-            <ShieldAlert size={28} />
-            <strong>无法读取工作空间数据</strong>
-            <p>{fatalError}</p>
-            <button type="button" onClick={() => window.location.reload()}>重新加载应用</button>
-          </div>
-        ) : activeId && route.view === 'challenge' ? (
-          <SessionPage
-            key={route.challengeId}
-            challengeId={route.challengeId}
-            initialTab={route.tab}
-            onBack={navigateHome}
-            onOpenModelSettings={() => setSettingsModal('model')}
-          />
-        ) : activeId ? (
-          <Overview
-            onOpenChallenge={openOverviewTab}
-            onImportFiles={files => openComposer(files, 'import')}
-            onNewChallenge={() => openComposer([], 'manual')}
-            onEditChallenge={challenge => setEditId(challenge.id)}
-            onOpenWorkspaceSettings={() => { if (currentSummary) setWorkspaceSettings(currentSummary) }}
-            onOpenModelSettings={() => setSettingsModal('model')}
-          />
-        ) : (
-          <Welcome
-            onCreate={() => setWorkspaceModal('create')}
-            onOpenExisting={() => setWorkspaceModal('open')}
-            onOpenModelSettings={() => setSettingsModal('model')}
-            onOpenWorkspaceSettings={openExistingWorkspaceSettings}
-          />
-        )}
+        <SandboxSupportBanner />
+        <div className="app-main-content">
+          {fatalError && !activeId ? (
+            <div className="app-fatal">
+              <ShieldAlert size={28} />
+              <strong>无法读取工作空间数据</strong>
+              <p>{fatalError}</p>
+              <button type="button" onClick={() => window.location.reload()}>重新加载应用</button>
+            </div>
+          ) : activeId && route.view === 'challenge' ? (
+            <SessionPage
+              key={route.challengeId}
+              challengeId={route.challengeId}
+              initialTab={route.tab}
+              onBack={navigateHome}
+              onOpenModelSettings={() => setSettingsModal('model')}
+            />
+          ) : activeId ? (
+            <Overview
+              onOpenChallenge={openOverviewTab}
+              onImportFiles={files => openComposer(files, 'import')}
+              onNewChallenge={() => openComposer([], 'manual')}
+              onEditChallenge={challenge => setEditId(challenge.id)}
+              onOpenWorkspaceSettings={() => { if (currentSummary) setWorkspaceSettings(currentSummary) }}
+              onOpenModelSettings={() => setSettingsModal('model')}
+            />
+          ) : (
+            <Welcome
+              onCreate={() => setWorkspaceModal('create')}
+              onOpenExisting={() => setWorkspaceModal('open')}
+              onOpenModelSettings={() => setSettingsModal('model')}
+              onOpenWorkspaceSettings={openExistingWorkspaceSettings}
+            />
+          )}
+        </div>
       </div>
 
       {workspaceModal ? <WorkspaceCreateModal mode={workspaceModal} onClose={() => setWorkspaceModal(null)} /> : null}

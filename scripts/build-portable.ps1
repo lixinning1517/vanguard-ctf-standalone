@@ -38,9 +38,26 @@ foreach ($dir in 'host', 'dsh-ctf', 'dsh-guosai-preset', 'sandbox') {
     Copy-Item -LiteralPath (Join-Path $root $dir) -Destination (Join-Path $app $dir) -Recurse -Force
 }
 $runtime = Join-Path $root 'runtime'
+$rootfs = $null
+foreach ($candidate in 'vanguard-rootfs.tar.gz', 'vanguard-rootfs.tar') {
+    $candidatePath = Join-Path $runtime $candidate
+    if (Test-Path -LiteralPath $candidatePath) {
+        $rootfs = Get-Item -LiteralPath $candidatePath
+        break
+    }
+}
 if (Test-Path -LiteralPath $runtime) {
     Copy-Item -LiteralPath $runtime -Destination (Join-Path $app 'runtime') -Recurse -Force
     Write-Output 'bundled Python runtime included'
+    if ($rootfs) {
+        $copiedRootfs = Join-Path $app "runtime\$($rootfs.Name)"
+        if (!(Test-Path -LiteralPath $copiedRootfs)) {
+            throw "bundled WSL2 rootfs was not copied: $copiedRootfs"
+        }
+        Write-Output ("bundled WSL2 rootfs included: $($rootfs.Name) (" + [math]::Round($rootfs.Length / 1MB, 1) + ' MB)')
+    } else {
+        Write-Warning 'runtime\vanguard-rootfs.tar.gz (or .tar) not found; offline WSL2 auto-import will be unavailable'
+    }
 } else {
     Write-Warning 'runtime/ not found; the portable build will require a system Python'
 }

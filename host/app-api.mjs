@@ -507,6 +507,56 @@ export function createAppApi({ context, home, json, readBody }) {
       return false
     }
 
+    if (method === 'GET' && p === '/app/sandbox/status') {
+      try {
+        const status = context.sandbox?.sandboxStatus?.() || null
+        json(res, 200, status ? { ...status, ok: true } : { ok: false, error: '沙盒管理器尚未就绪' })
+      } catch (error) {
+        json(res, 500, { ok: false, error: error?.message || String(error) })
+      }
+      return true
+    }
+    if (method === 'POST' && p === '/app/sandbox/enable-wsl') {
+      try {
+        if (!context.sandbox?.installWsl2Support) throw new Error('沙盒管理器尚未就绪')
+        const result = await context.sandbox.installWsl2Support()
+        json(res, 200, { ...result, ok: true, status: context.sandbox.sandboxStatus?.() || null })
+      } catch (error) {
+        json(res, error?.statusCode || 400, { ok: false, error: error?.message || String(error) })
+      }
+      return true
+    }
+    if (method === 'POST' && p === '/app/sandbox/import-bundled') {
+      try {
+        if (!context.sandbox?.ensureBundledWslImported) throw new Error('沙盒管理器尚未就绪')
+        const promise = context.sandbox.ensureBundledWslImported({ force: true, trigger: 'manual' })
+        const status = context.sandbox.sandboxStatus?.() || null
+        if (!status?.import?.inProgress) {
+          const result = await promise
+          if (!result?.ok && !result?.alreadyImported) {
+            json(res, 400, {
+              ok: false,
+              error: result?.message || result?.error || '无法导入离线 WSL2 沙盒',
+              code: result?.reason || 'import_failed',
+              status,
+            })
+            return true
+          }
+          json(res, 200, { ...result, ok: true, status: context.sandbox.sandboxStatus?.() || status })
+          return true
+        }
+        json(res, 202, {
+          ok: true,
+          started: true,
+          message: '已开始导入离线 WSL2 沙盒；首次导入可能需要 1–3 分钟，完成后会自动切换到 WSL2 沙盒。',
+          status,
+        })
+      } catch (error) {
+        json(res, error?.statusCode || 500, { ok: false, error: error?.message || String(error) })
+      }
+      return true
+    }
+
     if (method === 'GET' && p === '/host/workspaces') {
       json(res, 200, listWorkspaces())
       return true

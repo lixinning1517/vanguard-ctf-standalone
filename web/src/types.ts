@@ -269,6 +269,48 @@ export interface HealthInfo {
   model?: ModelSelection
 }
 
+export interface SandboxStatus {
+  ok: boolean
+  platform: string
+  isWindows: boolean
+  mode: 'docker' | 'wsl' | 'local' | string
+  reason?: string
+  preferredMode: string
+  image?: string
+  distro: string
+  distroExists: boolean
+  wslDistros: string[]
+  wsl: {
+    available: boolean
+    installed: boolean
+    kernelVersion: string
+    wslVersion: string
+    defaultVersion: number | null
+    reason: string
+    raw?: string
+  }
+  bundledRootfs: {
+    exists: boolean
+    path: string
+    filename: string
+    sizeBytes: number
+    compressed: boolean
+  }
+  import: {
+    inProgress: boolean
+    startedAt: string | null
+    finishedAt: string | null
+    ok: boolean | null
+    error: string
+    message: string
+    trigger: string
+    installDir: string
+  }
+  setupRecommended: boolean
+  canEnableWsl2: boolean
+  canImportBundled: boolean
+}
+
 export interface ProviderInfo {
   id: string
   name: string

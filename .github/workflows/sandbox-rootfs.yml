@@ -1,0 +1,106 @@
+name: Build and verify sandbox rootfs
+
+"on":
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "sandbox/**"
+      - "host/sandbox.mjs"
+      - "host/mcp.mjs"
+      - "host/mock/sandbox-smoke-test.mjs"
+      - "host/mock/bwrap-linux-test.mjs"
+      - "dsh-guosai-preset/tools/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/sandbox-rootfs.yml"
+  pull_request:
+    paths:
+      - "sandbox/**"
+      - "host/sandbox.mjs"
+      - "host/mcp.mjs"
+      - "host/mock/sandbox-smoke-test.mjs"
+      - "host/mock/bwrap-linux-test.mjs"
+      - "dsh-guosai-preset/tools/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/sandbox-rootfs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VANGUARD_SANDBOX_IMAGE: vanguard-ctf-sandbox:0.3
+  ROOTFS_MAX_BYTES: "262144000"
+
+jobs:
+  build-rootfs:
+    name: Build image, verify isolation and export rootfs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build sandbox image
+        run: |
+          docker build --progress=plain \
+            -t "$VANGUARD_SANDBOX_IMAGE" \
+            -f sandbox/Dockerfile.sandbox sandbox/
+
+      - name: Docker real-isolation test (no SKIPPED allowed)
+        env:
+          VANGUARD_SANDBOX: docker
+        run: npm run test:sandbox
+
+      - name: Install bubblewrap for Linux parity test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux curl
+
+      - name: Real bwrap + setpriv parity test
+        run: sudo env "PATH=$PATH" node host/mock/bwrap-linux-test.mjs
+
+      - name: Export rootfs and verify size/hash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cid="$(docker create "$VANGUARD_SANDBOX_IMAGE")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker export "$cid" | gzip -9 > dist/vanguard-rootfs.tar.gz
+          docker rm "$cid" >/dev/null
+          trap - EXIT
+          ls -lh dist/vanguard-rootfs.tar.gz
+          sha256sum dist/vanguard-rootfs.tar.gz | tee dist/vanguard-rootfs.tar.gz.sha256
+          size="$(stat -c%s dist/vanguard-rootfs.tar.gz)"
+          max="${ROOTFS_MAX_BYTES}"
+          printf 'rootfs size: %s bytes (%.1f MiB), limit %s bytes (250 MiB)\n' "$size" "$(awk -v n="$size" 'BEGIN { print n/1048576 }')" "$max"
+          if [ "$size" -gt "$max" ]; then
+            echo "ERROR: vanguard-rootfs.tar.gz exceeds the ~250 MiB target" >&2
+            exit 1
+          fi
+
+      - name: Upload rootfs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vanguard-rootfs
+          path: |
+            dist/vanguard-rootfs.tar.gz
+            dist/vanguard-rootfs.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish rootfs on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/vanguard-rootfs.tar.gz
+            dist/vanguard-rootfs.tar.gz.sha256
+          fail_on_unmatched_files: true

@@ -776,6 +776,30 @@ export async function startHost(options = {}) {
     } catch { /* ignore */ }
   }
 
+  // First-run offline WSL2 setup: import the bundled rootfs silently in the
+  // background. No admin rights, network or user interaction are required.
+  // The UI polls /app/sandbox/status while the import is in progress.
+  if (process.platform === 'win32' && context.sandbox?.ensureBundledWslImported) {
+    try {
+      const autoImport = context.sandbox.ensureBundledWslImported({ trigger: 'startup' })
+      autoImport?.then?.(result => {
+        if (result?.ok && result?.imported) {
+          console.log(`[host] offline WSL2 sandbox ready: ${context.sandbox.describe().distro}`)
+        } else if (result?.ok && result?.alreadyImported) {
+          console.log(`[host] WSL2 sandbox already imported: ${context.sandbox.describe().distro}`)
+        } else if (result && !result.skipped) {
+          console.error('[host] offline WSL2 sandbox import failed:', result.error || result.message || 'unknown error')
+        } else if (result?.reason && !['sandbox_disabled_by_config', 'docker_active', 'not_windows'].includes(result.reason)) {
+          console.log(`[host] offline WSL2 auto-import skipped: ${result.reason}`)
+        }
+      }).catch(error => {
+        console.error('[host] offline WSL2 auto-import failed:', error?.message ?? error)
+      })
+    } catch (error) {
+      console.error('[host] offline WSL2 auto-import failed to start:', error?.message ?? error)
+    }
+  }
+
   return {
     server,
     context,
