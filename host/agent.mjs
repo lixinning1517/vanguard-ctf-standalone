@@ -40,6 +40,46 @@ function argString(args, key, required) {
   return text
 }
 
+// Solver sessions must not use web_fetch to look up public writeups. Block the
+// common search engines (including regional domains and subdomains) while still
+// allowing challenge targets, RFCs and upstream source documentation.
+const SEARCH_ENGINE_DOMAINS = [
+  'bing.com', 'bing.net',
+  'duckduckgo.com', 'duck.com',
+  'sogou.com',
+  'ya.ru',
+  'yahoo.com',
+  'brave.com',
+  'startpage.com',
+  'ecosia.org',
+  'qwant.com',
+  'ask.com',
+  'naver.com',
+  'so.com',
+  'sm.cn',
+  'yep.com',
+]
+
+function hostMatchesBrandTld(host, brand) {
+  return new RegExp(`^(?:[a-z0-9-]+\\.)*${brand}\\.[a-z]{2,3}(?:\\.[a-z]{2})?$`).test(host)
+}
+
+function searchEngineDomainOf(rawUrl) {
+  let parsed
+  try { parsed = new URL(String(rawUrl ?? '').trim()) } catch { return '' }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+  for (const domain of SEARCH_ENGINE_DOMAINS) {
+    if (host === domain || host.endsWith('.' + domain)) return domain
+  }
+  // Catch google.com / google.co.uk / google.com.hk / yandex.ru / baidu.com
+  // variants without matching lookalikes such as google.com.evil.example.
+  for (const brand of ['google', 'baidu', 'bing', 'yandex']) {
+    if (hostMatchesBrandTld(host, brand)) return brand
+  }
+  return ''
+}
+
 function stripClixml(text) {
   let out = String(text ?? '')
   if (!out.includes('#< CLIXML')) return out
@@ -571,6 +611,18 @@ export class Agent {
     return this.challengeNeedsRemote !== false
   }
 
+  _webFetchBlockedReason(rawUrl) {
+    if (!this._isSolverRole()) return ''
+    if (!this._allowNetwork()) {
+      return '[公平竞赛策略] 当前题目是离线静态题，宿主已禁用 web_fetch。请只使用本地分析与 vanguard_ctf_* 工具。'
+    }
+    const engine = searchEngineDomainOf(rawUrl)
+    if (engine) {
+      return `[公平竞赛策略] 宿主禁止解题会话访问通用搜索引擎（${engine}）。请直接分析题目附件，不要检索公开题解或 Writeup。`
+    }
+    return ''
+  }
+
   _stallNudgeText(streak) {
     const rawRef = String(this.stallGuidance?.primaryReference || 'hard-challenge-playbook.md').trim()
     const ref = rawRef.replace(/[^A-Za-z0-9._-]/g, '') || 'hard-challenge-playbook.md'
@@ -697,6 +749,7 @@ export class Agent {
         `- 执行环境：${label} 已启用；bash 与 vanguard_ctf_* MCP 都在同一沙盒命名空间中运行。`,
         '- 模型可见的工作目录：`/work`；工具箱：`/opt/vanguard`（只读）；Python：`/opt/vanguard-venv/bin/python3`（CTF 依赖由镜像提供）。',
         `- 网络策略：${this._allowNetwork() ? '允许网络（题目需要远程交互）' : '已断网（离线静态题）'}。`,
+        ...(this._allowNetwork() ? [] : ['- 当前离线静态题已禁用 web_fetch，工具清单中不提供该工具，宿主也会拒绝直接调用；不要通过 bash 绕过。']),
         '- 沙盒内没有 wsl.exe；不要调用 vanguard_ctf_wsl_safe_run。离线武器库和远端算力配置若未挂载，相应工具会返回空结果。',
       ].join('\n')
     }
@@ -704,6 +757,7 @@ export class Agent {
     return [
       base,
       '- 本地 bash 由 Windows PowerShell 5.1 包装执行：不支持 `&&`，请用 `;` 或把多行逻辑写入 `分析/*.py` 后运行；不要给外部系统 Python 加 `-I`（会屏蔽用户级 site-packages）。',
+      ...(this._allowNetwork() ? [] : ['- 当前离线静态题已禁用 web_fetch，工具清单中不提供该工具，宿主也会拒绝直接调用；不要通过 bash 绕过。']),
     ].join('\n')
   }
 
@@ -732,7 +786,10 @@ export class Agent {
 
   _toolSpecs() {
     const specs = []
+    const hideWebFetch = this._isSolverRole() && !this._allowNetwork()
     for (const definition of [...builtinTools(this._sandboxActive()), ...this._registered.values()]) {
+      // Offline static challenges must not expose web_fetch to the solver at all.
+      if (hideWebFetch && definition.name === 'web_fetch') continue
       specs.push({
         type: 'function',
         function: {
@@ -877,16 +934,60 @@ export class Agent {
         let timeout = Number(args?.timeout_seconds ?? 30)
         if (!Number.isFinite(timeout)) timeout = 30
         timeout = Math.min(120, Math.max(1, Math.floor(timeout)))
+        const blocked = this._webFetchBlockedReason(url)
+        if (blocked) return `工具执行失败：${blocked}`
         const signals = [AbortSignal.timeout(timeout * 1000)]
         if (this._abort?.signal) signals.push(this._abort.signal)
         const headers = args?.headers && typeof args.headers === 'object' ? args.headers : {}
-        const response = await fetch(url, {
-          method,
-          headers,
-          body: args?.body !== undefined && method !== 'GET' && method !== 'HEAD' ? String(args.body) : undefined,
-          redirect: 'follow',
-          signal: AbortSignal.any(signals),
-        })
+        const solver = this._isSolverRole()
+        let currentUrl = url
+        let currentMethod = method
+        let currentBody = args?.body !== undefined && method !== 'GET' && method !== 'HEAD' ? String(args.body) : undefined
+        const currentHeaders = { ...headers }
+        let response = null
+        // In solver mode follow redirects manually so every hop is checked
+        // against the search-engine policy before a request is issued.
+        for (let hop = 0; ; hop += 1) {
+          const hopBlocked = this._webFetchBlockedReason(currentUrl)
+          if (hopBlocked) return `工具执行失败：${hopBlocked}`
+          response = await fetch(currentUrl, {
+            method: currentMethod,
+            headers: currentHeaders,
+            body: currentBody,
+            redirect: solver ? 'manual' : 'follow',
+            signal: AbortSignal.any(signals),
+          })
+          if (!solver) break
+          const redirectStatuses = [301, 302, 303, 307, 308]
+          const location = redirectStatuses.includes(response.status) ? response.headers.get('location') : ''
+          if (!location) {
+            // Defense in depth: also check the final URL reported by fetch.
+            const finalBlocked = this._webFetchBlockedReason(response.url || currentUrl)
+            if (finalBlocked) {
+              try { await response.body?.cancel?.() } catch { /* ignore */ }
+              return `工具执行失败：${finalBlocked}`
+            }
+            break
+          }
+          try { await response.body?.cancel?.() } catch { /* ignore */ }
+          if (hop >= 5) return '工具执行失败：[公平竞赛策略] 重定向次数超过 5 次，已停止访问。'
+          let nextUrl
+          try {
+            nextUrl = new URL(location, currentUrl).toString()
+          } catch {
+            return '工具执行失败：[公平竞赛策略] 重定向目标 URL 无效，已停止访问。'
+          }
+          const nextBlocked = this._webFetchBlockedReason(nextUrl)
+          if (nextBlocked) return `工具执行失败：${nextBlocked}`
+          if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === 'POST')) {
+            currentMethod = 'GET'
+            currentBody = undefined
+            for (const key of Object.keys(currentHeaders)) {
+              if (/^(content-length|content-type|transfer-encoding)$/i.test(key)) delete currentHeaders[key]
+            }
+          }
+          currentUrl = nextUrl
+        }
         const raw = await response.text()
         const contentType = response.headers.get('content-type') || ''
         return `HTTP ${response.status} ${response.statusText} (${contentType})\n${truncate(raw, 30000)}`

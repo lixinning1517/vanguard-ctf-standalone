@@ -6,7 +6,7 @@
 
 简体中文 | [English](README.en.md)
 
-[![Standalone](https://img.shields.io/badge/standalone-0.3.0-2563eb)](docs/UI_V2.md)
+[![Standalone](https://img.shields.io/badge/standalone-0.3.1-2563eb)](docs/UI_V2.md)
 [![Release](https://img.shields.io/badge/release-v2026.29.0-2563eb)](#版本与更新)
 [![Plugin](https://img.shields.io/badge/dsh--ctf-1.10.0--vanguard-0ea5e9)](#二次开发声明)
 [![DSH Compatibility](https://img.shields.io/badge/DSH-0.4.0--rc.1%20%7C%200.3.0--rc.2%2B-10b981)](docs/DSH_COMPATIBILITY.md)
@@ -18,9 +18,9 @@
 </div>
 
 > [!NOTE]
-> **独立桌面应用 Vanguard CTF Standalone 0.3.0**
+> **独立桌面应用 Vanguard CTF Standalone 0.3.1**
 >
-> 本仓库当前同时是独立的 Windows 桌面应用源码：Electron 外壳 + 自带 Agent 运行时与内嵌 Python，不依赖 DSH。0.2.0 新增现代化三栏工作台、多工作空间隔离、本地附件导入/批量建题、独立题目会话、SSE 实时时间线、文件预览、进展/题解/用量面板、深浅主题；0.2.1 移除解题 Agent 的默认每轮步数上限；0.3.0 增加工具使用增强（MCP 相对路径解析与错误引导、Router 名称/技能对齐、启动环境实况探针、生产级解题提示词、0 步自动预分诊、停滞唤醒），并加入可选的 Linux 执行沙盒（Docker 或 WSL2+bwrap，本地执行平滑回退）。
+> 本仓库当前同时是独立的 Windows 桌面应用源码：Electron 外壳 + 自带 Agent 运行时与内嵌 Python，不依赖 DSH。0.2.0 新增现代化三栏工作台、多工作空间隔离、本地附件导入/批量建题、独立题目会话、SSE 实时时间线、文件预览、进展/题解/用量面板、深浅主题；0.2.1 移除解题 Agent 的默认每轮步数上限；0.3.0 增加工具使用增强（MCP 相对路径解析与错误引导、Router 名称/技能对齐、启动环境实况探针、生产级解题提示词、0 步自动预分诊、停滞唤醒），并加入可选的 Linux 执行沙盒（Docker 或 WSL2+bwrap，本地执行平滑回退）；0.3.1 修复 WSL2 沙盒的 `/work` 属主和 `/run`、`/home/ctf` 隔离，补齐 `cmake`，并增加单题沙盒回收、离线静态题的 `web_fetch` 禁用与搜索引擎硬拦截、以及自动解包后的路由和首步载荷提示刷新。
 >
 > 新界面说明与验收见 **[docs/UI_V2.md](docs/UI_V2.md)**，独立宿主运行/打包/旧数据迁移见 **[host/README.md](host/README.md)**，沙盒构建与安全边界见 **[sandbox/README.md](sandbox/README.md)**，工具使用审计复核见 **[docs/TOOL_USAGE_AUDIT.md](docs/TOOL_USAGE_AUDIT.md)**。
 >

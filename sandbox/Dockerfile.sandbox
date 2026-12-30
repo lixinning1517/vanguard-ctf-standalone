@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates curl file git jq procps psmisc tini \
     bubblewrap socat netcat-openbsd openssh-client \
-    build-essential gdb gdbserver patchelf elfutils binutils-multiarch \
+    build-essential cmake gdb gdbserver patchelf elfutils binutils-multiarch \
     radare2 upx-ucl binwalk foremost tshark tcpdump sqlite3 \
     7zip unzip zip xz-utils bzip2 zstd qpdf exiftool \
     zbar-tools tesseract-ocr pngcheck xxd bc \

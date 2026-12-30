@@ -33,6 +33,8 @@ try {
   assert(detectSandboxMode('off').mode === 'local', 'off mode must fall back to local')
   assert(fs.existsSync(path.join(forkRoot, 'sandbox', 'Dockerfile.sandbox')), 'sandbox Dockerfile missing')
   assert(fs.existsSync(path.join(forkRoot, 'sandbox', 'build-rootfs.ps1')), 'sandbox rootfs build script missing')
+  const dockerfile = fs.readFileSync(path.join(forkRoot, 'sandbox', 'Dockerfile.sandbox'), 'utf8')
+  assert(/\bcmake\b/.test(dockerfile), 'sandbox Dockerfile must install cmake for keystone-engine source builds')
 
   // 2) The custom MCP launcher path must work even without Docker.
   const fakeServer = path.join(tempDir, 'fake-mcp.mjs')
@@ -64,9 +66,17 @@ try {
   assert(invocation.command === 'wsl.exe' && composed.includes('vanguard-ctf-box'), 'WSL invocation wrong')
   assert(composed.includes('bwrap') && composed.includes('--unshare-net') && composed.includes('/work') && composed.includes('/opt/vanguard'), 'WSL bwrap composition missing required isolation/mount options')
   assert(composed.includes(shellQuote('echo hello')), 'WSL inner command was not shell-quoted')
+  assert(composed.includes('-o ro') && composed.includes('-o rw,uid=1000,gid=1000'), 'WSL work mount must be rw and owned by uid/gid 1000 while preset stays ro')
+  assert(composed.includes("'--tmpfs' '/run'") && composed.includes("'--tmpfs' '/home/ctf'"), 'WSL bwrap must hide /run and provide a writable /home/ctf')
+  assert(composed.includes("'--perms' '01777' '--tmpfs' '/tmp'"), 'WSL bwrap /tmp tmpfs must be world-writable (default mode is 0755)')
+  assert(composed.includes("'--perms' '01777' '--tmpfs' '/run'") && composed.includes("'--perms' '01777' '--tmpfs' '/home/ctf'"), 'WSL bwrap /run and /home/ctf tmpfs must be world-writable')
+  assert(composed.includes("'--setenv' 'HOME' '/home/ctf'") && composed.includes("'--setenv' 'USER' 'ctf'") && composed.includes("'--setenv' 'LOGNAME' 'ctf'"), 'WSL bwrap must expose the uid 1000 identity and writable HOME')
+  assert(composed.includes("'--setenv' 'DSH_HOME' '/tmp/vanguard-home'"), 'WSL bwrap must set DSH_HOME to a writable path')
+  assert(composed.indexOf("'--bind'") < composed.indexOf("'--tmpfs' '/run'"), 'WSL bwrap must bind drvfs sources before covering /run with a tmpfs')
   const mcpInvocation = wslComposition._wslInvocation(challenge, '', { allowNetwork: true, shell: 'python' })
   const mcpComposed = `${mcpInvocation.command} ${mcpInvocation.args.join(' ')}`
   assert(mcpComposed.includes('/opt/vanguard-venv/bin/python3') && mcpComposed.includes('/opt/vanguard/tools/vanguard_mcp.py'), 'WSL MCP invocation missing venv/python paths')
+  assert(mcpComposed.includes("'--setenv' 'DSH_HOME' '/tmp/vanguard-home'"), 'WSL MCP invocation missing DSH_HOME')
   wslComposition.wslMounts.clear()
 
   // Docker run arguments: no secret directory, only the challenge + read-only preset mounts.
@@ -95,6 +105,10 @@ try {
     assert(hidden.code === 0 && !hidden.stdout.includes('LEAK:'), 'host filesystem leaked into sandbox: ' + hidden.stdout.slice(0, 300))
     const deps = await manager.execBash(challenge, '/opt/vanguard-venv/bin/python3 -I -c "import dpkt, lief, unicorn, capstone, gmpy2, z3; print(\'SANDBOX_DEPS_OK\')"', { allowNetwork: false, timeoutMs: 30000 })
     assert(deps.code === 0 && deps.stdout.includes('SANDBOX_DEPS_OK'), 'sandbox venv missing CTF deps: ' + (deps.stderr || deps.stdout).slice(0, 400))
+    if (manager.describe().mode === 'wsl') {
+      const homeChecks = await manager.execBash(challenge, 'test -w "$HOME" && echo HOME_WRITABLE; echo home-ok > ~/home-write-test && cat ~/home-write-test; mkdir -p "$DSH_HOME" && echo dsh-ok > "$DSH_HOME/probe" && cat "$DSH_HOME/probe"; if ls /run/vg-* >/dev/null 2>&1; then echo RUN_LEAK; fi; echo __WSL_031_DONE__', { allowNetwork: false, timeoutMs: 30000 })
+      assert(homeChecks.code === 0 && homeChecks.stdout.includes('HOME_WRITABLE') && homeChecks.stdout.includes('home-ok') && homeChecks.stdout.includes('dsh-ok') && !homeChecks.stdout.includes('RUN_LEAK'), 'WSL uid-1000 home/DSH_HOME or /run isolation check failed: ' + (homeChecks.stderr || homeChecks.stdout).slice(0, 400))
+    }
     mcp = manager.createMcpClientFor(challenge, { allowNetwork: false, home, logFile: path.join(tempDir, 'mcp-sandbox.log') })
     await mcp.start()
     assert(mcp.ready && mcp.tools.length >= 20, 'per-challenge MCP did not start inside sandbox')

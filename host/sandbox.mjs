@@ -134,9 +134,23 @@ export class SandboxManager {
     const mounts = this._wslMountspec(challengeRoot)
     this.wslMounts.set(mounts.hash, mounts)
     const bwrapArgs = [
-      'bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+      'bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+      // Bubblewrap's --tmpfs defaults to mode 0755 (root-owned). Set the
+      // sticky world-writable mode explicitly so uid 1000 can use /tmp,
+      // runtime dirs and its home directory. --perms applies to the next op.
+      '--perms', '01777', '--tmpfs', '/tmp',
       '--ro-bind', mounts.presetMount, '/opt/vanguard',
       '--bind', mounts.workMount, '/work',
+      // Bind both drvfs sources before covering /run with an empty tmpfs.
+      // Otherwise the bwrap source paths would be replaced by the tmpfs and
+      // the solver could see other challenges' /run/vg-*-work mount points.
+      '--perms', '01777', '--tmpfs', '/run',
+      // Provide a writable ~ without exposing the real (read-only) rootfs home.
+      '--perms', '01777', '--tmpfs', '/home/ctf',
+      '--setenv', 'HOME', '/home/ctf',
+      '--setenv', 'USER', 'ctf',
+      '--setenv', 'LOGNAME', 'ctf',
+      '--setenv', 'DSH_HOME', '/tmp/vanguard-home',
       '--chdir', '/work',
       '--unshare-pid', '--unshare-ipc', '--unshare-uts',
       allowNetwork ? '--share-net' : '--unshare-net',
@@ -149,7 +163,7 @@ export class SandboxManager {
     const script = [
       `mkdir -p ${shellQuote(mounts.workMount)} ${shellQuote(mounts.presetMount)}`,
       `mountpoint -q ${shellQuote(mounts.presetMount)} || mount -t drvfs ${shellQuote(mounts.winPreset)} ${shellQuote(mounts.presetMount)} -o ro`,
-      `mountpoint -q ${shellQuote(mounts.workMount)} || mount -t drvfs ${shellQuote(mounts.winWork)} ${shellQuote(mounts.workMount)} -o rw`,
+      `mountpoint -q ${shellQuote(mounts.workMount)} || mount -t drvfs ${shellQuote(mounts.winWork)} ${shellQuote(mounts.workMount)} -o rw,uid=1000,gid=1000`,
       `exec ${bwrap}`,
     ].join(' && ')
     return { command: 'wsl.exe', args: ['-d', this.info.distro, '-u', 'root', '--', '/bin/bash', '-c', script] }

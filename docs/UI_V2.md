@@ -4,6 +4,8 @@
 
 > **0.3.0**：增加工具使用增强（启动环境实况探针、MCP 相对路径解析与错误提示、Router 名称/技能对齐、独立解题人设与提示词、0 步自动预分诊、停滞唤醒）和可选 Linux 执行沙盒（Docker / WSL2+bwrap，失败时本地回退）。详见 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md) 与 [../sandbox/README.md](../sandbox/README.md)。
 
+> **0.3.1**：修复 WSL2 沙盒 `/work` 的 uid/gid 与 `/run`、`/home/ctf` 隔离，设置可写 `DSH_HOME`；Dockerfile 加入 `cmake`；增加单题沙盒回收（删除/暂停/冻结/归档/solved 收尾空闲）；solver 离线时禁用并隐藏 `web_fetch`，联网时在代码层硬拦截通用搜索引擎及重定向；自动解包后刷新路由、停滞参考卡和首轮载荷提示。
+
 本次升级保留独立宿主、Agent 运行时、Electron 外壳和 vanguard 高级能力，新增了产品级的工作空间层与一套 React + TypeScript + Vite 桌面工作台。旧工作台仍可通过 `/legacy` 或「高级工作台」入口打开。
 
 ## 1. 新信息架构
@@ -138,6 +140,7 @@ npm run test:workspaces
 npm run test:no-limit
 npm run test:tools
 npm run test:sandbox
+npm run test:lifecycle
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
@@ -152,6 +155,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 
 - 0.2.1 最终代码复跑（2026-12-31）：`typecheck:web`、`test:workspaces`、`test:migration`、`test:no-limit`、三项浏览器 E2E 与打包版 Electron 冒烟全部通过。
 - 0.3.0 工具增强复跑：`typecheck:web`、`test:mcp`、`test:workspaces`、`test:no-limit`、`test:migration`、`test:tools`、`test:sandbox`（本机无 Docker/WSL 后端，真实隔离检查显示 SKIPPED）、会话持久化与三项浏览器 E2E 均通过；新增测试的覆盖内容见下文与 [TOOL_USAGE_AUDIT.md](TOOL_USAGE_AUDIT.md)。
+- 0.3.1 边界补丁复跑：`test:tools`、`test:sandbox`（真实隔离仍 SKIPPED）、`test:lifecycle`、`test:mcp`、`test:workspaces`、`test:no-limit`、`test:migration`、会话持久化、`typecheck:web`、三项浏览器 E2E（0 控制台错误）与打包版 Electron 冒烟均通过；详见下文「0.3.1 边界补丁」。
 - `tsc --noEmit`：通过。
 - `test:workspaces`：通过。覆盖双工作空间、真实并发保护、输入/输出 Token、SSE ready/state、重启恢复、题目导出、归档、删除工作空间与本地受管目录。
 - `test:no-limit`：通过。模拟 85 次工具调用后给出最终回答（共 86 次模型调用），默认配置下没有被 80 步上限截断；`VANGUARD_MAX_STEPS` 只在显式配置时启用。
@@ -162,6 +166,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - `test:electron:v2`：开发态、打包后的便携版 `release/VanguardCTF/VanguardCTF.exe`、以及静默安装到临时目录的安装版均通过。Electron 窗口加载、preload 桥接（选择目录/打开目录/打开旧工作台）、创建工作空间和题目、旧高级工作台新窗口均可工作，0 控制台错误；安装版临时目录在测试后已清理。0.2.1 打包版于 2026-12-31 复跑通过（`ELECTRON_V2_PASS`，0 控制台错误）。
 - `scripts/build-installer.ps1`：成功构建 `dist/VanguardCTF-Setup-0.2.1.exe`（约 216.4 MB，SHA-256 `05ECC81DE32797209F962A78B000D32ACB15271E4096E89F3121CFD526FCA8CB`），便携版与安装包均包含新 UI 和桌面 preload。
 - `scripts/build-installer.ps1`：0.3.0 成功构建 `dist/VanguardCTF-Setup-0.3.0.exe`（约 216.4 MB，SHA-256 `F80A3F4FB553525A13C3DAE573A882F71E0D5EC40DFB3929F15A3F5AAE46BA97`）；便携版 `release/VanguardCTF` 的版本为 0.3.0，`resources/app/sandbox` 已包含 Dockerfile/README/build-rootfs 脚本。打包版 Electron 冒烟通过（`ELECTRON_V2_PASS`，0 控制台错误，`docs/screenshots/17-electron-desktop.png` 已更新）。
+- `scripts/build-installer.ps1`：0.3.1 成功构建 `dist/VanguardCTF-Setup-0.3.1.exe`（约 216.4 MB，SHA-256 `F0E3BB87E81BA579532CD1AA4BD3706EB55BBE104E010ED135A55663163CDE4A`）；便携版 `release/VanguardCTF` 的版本为 0.3.1，`resources/app/sandbox` 已包含 Dockerfile/README/build-rootfs 脚本，`resources/app/host/mock` 包含新增生命周期测试。打包版 Electron 冒烟通过（`ELECTRON_V2_PASS`，0 控制台错误，`docs/screenshots/17-electron-desktop.png` 已更新）。
 - `real-llm-smoke.mjs`（真实 DeepSeek，可选）：通过。用一道合成 Base64 题目确认真实模型、工具调用、flag 上报、时间线、输入/输出 Token 统计在 0.2.x 下均正常；该测试只生成临时工作空间，不接触真实比赛数据。自动化 UI 截图仍来自脚本化模型以保持可重复和零额度消耗。
 
 ### 0.2.1 取消步数上限的真实题目验证
@@ -192,6 +197,22 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - `test:tools`（`TOOL_ENHANCEMENT_PASS`）：Router 归一化、MCP 路径与缺库提示、启动探针、真实 MCP 自动预分诊（含 ZIP 解包）、新系统/首轮提示词、停滞唤醒 12/28 阈值，以及沙盒模式提示词显示 `/work`。
 - `test:sandbox`：验证本地回退、Docker/WSL 命令与挂载参数、自定义 MCP 启动器。**本机没有 Docker 镜像或 WSL 分发版，真实隔离检查明确跳过**；需在具备后端的机器上补跑 `sandbox-smoke-test.mjs` 的真实 `/work` 可见性、宿主盘符不可见、沙盒 venv 依赖和沙盒内 MCP 调用。
 - 0.3.0 **尚未**重新用真实 DeepSeek 运行三道 PolarCTF 题；0.2.1 的真实运行数据见前文与 `EVALUATION-0.2.1.md`，不能把 0.2.1 的指标当作 0.3.0 的复测结果。
+
+### 0.3.1 边界补丁
+
+在构建真实沙盒镜像与 DeepSeek 真题复测前，修复 5 个边界问题：
+
+1. **WSL2+bwrap 挂载与隔离**（`host/sandbox.mjs`）：work 的 drvfs 挂载改为 `-o rw,uid=1000,gid=1000`；在完成 preset/work 两个 drvfs 源绑定后添加 `--tmpfs /run` 与 `--tmpfs /home/ctf`，避免跨题看到 `/run/vg-*-work|preset` 并使 `~` 可写；设置 `HOME=/home/ctf`、`USER=ctf`、`LOGNAME=ctf` 与 `DSH_HOME=/tmp/vanguard-home`。bubblewrap 的 `--tmpfs` 默认权限是 0755，因此 `/tmp`、`/run`、`/home/ctf` 都显式使用 `--perms 01777`（bookworm 的 bubblewrap 0.8.0 支持 `--perms`），否则 uid 1000 无法写临时目录和 `~`。必须保留「先绑定源、后覆盖 `/run`」的顺序，否则 bwrap 源路径会不可用。
+2. **镜像构建**（`sandbox/Dockerfile.sandbox`）：apt 列表加入 `cmake`，防止 `keystone-engine` 等依赖回退源码编译时因缺少 CMake 失败。
+3. **单题沙盒回收**（`dsh-ctf/lib/controller.js`）：删除、暂停（单题/全部）、冻结（`excludeFromAuto`）与归档题目时释放；solver 的 solved 最终收尾轮次完成并排空 Agent 队列后释放。释放动作为 `agent.dispose()` + `ctx.sandbox?.disposeChallenge(challenge.absDir)`；冻结/归档/收尾使用空闲等待，不在运行中拆卸沙盒。
+4. **`web_fetch` 代码级策略**（`host/agent.mjs`）：solver 且 `needsRemote === false` 时从 `_toolSpecs` 移除 `web_fetch` 并在 `_executeTool` 直接拒绝。solver 联网时仍硬拦截 Google/Bing/Baidu/DuckDuckGo/Sogou/Yandex/Yahoo 等通用搜索引擎及子域；solver 模式下以 `redirect: 'manual'` 逐跳检查（最多 5 跳），因此重定向到搜索引擎也会在发请求前被拒绝。非 solver 角色不受影响。
+5. **自动解包后的路由/提示刷新**（`dsh-ctf/lib/controller.js`）：`runAutoTriage` 在 `unpack_archive` 成功后从宿主机采集 `分析/unpack` 下前 8 个文件（路径与文件名，写入 `autoTriage.unpackedFiles`）；用原附件与解压载荷重新调用 `classifyAndRouteChallenge`，刷新 `challenge.routing` 与 `agent.stallGuidance.primaryReference`；首轮题面列出解压产物；`_firstToolCallHint` 按工具类型（PE/ELF/脚本二进制、PCAP、图片、音频、压缩包、模型、取证载体、文本等）选择具体载荷路径，匹配不到时回退原附件。
+
+新增/更新测试：
+
+- `host/mock/sandbox-lifecycle-test.mjs`（`npm run test:lifecycle` → `SANDBOX_LIFECYCLE_PASS`）：真实 MCP 解包一个带 PE 载荷的 ZIP，断言 `unpackedFiles`、路由切换、`stallGuidance` 与首轮提示中的 `分析/unpack/shell.exe`；校验 8 文件上限、按类型选择载荷与回退；用假 `fetch` 断言所有指定搜索引擎（含子域）在零网络请求下被拒绝，重定向到 Baidu 在发出第二跳前被拒绝，合法 URL 与形似域名不被误伤；断言离线静态题移除并拒绝 `web_fetch`；用 fake LLM 调 `ctf_report_flag` + 收尾轮次，断言 solved 空闲后回收，随后验证暂停、冻结、归档、删除均触发回收且删除前已释放目录。
+- `host/mock/sandbox-smoke-test.mjs`：新增 WSL work 挂载选项、`/run`、`/home/ctf`、`DSH_HOME`、绑定顺序与 Dockerfile `cmake` 断言。
+- `npm run test:sandbox` 仍因本机无 Docker/WSL2 后端而将真实隔离检查标为 `SKIPPED`；**尚未实际构建 0.3.1 镜像或导入 WSL rootfs，也未用真实 DeepSeek 复测**，这些仍需在有后端的机器上完成。
 
 ### 关于测试数据
 

@@ -19,6 +19,7 @@
 - 工作空间切换采用安全策略：有运行中/启动中任务时拒绝切换并保持任务运行；不跨工作空间并发执行。删除工作空间时可选择只移除应用记录，或输入名称确认后删除 Vanguard 受管目录（不删除工作空间根目录）。
 - 从 0.2.1 起，解题 Agent **默认没有每轮步数上限**：不再在 80 次模型调用后自动结束本轮；只有模型自行结束、用户暂停/停止或模型异常时才停下。仅在显式设置 `VANGUARD_MAX_STEPS` 时启用测试用途的步数护栏。
 - 从 0.3.0 起提供工具使用增强与可选 Linux 执行沙盒，见下文；未启用沙盒时行为与 0.2.x 的本地执行完全兼容。
+- 从 0.3.1 起增加沙盒资源回收、`web_fetch` 代码级网络策略和自动解包后的路由/提示刷新，见下文「0.3.1 边界修复」。
 - 详细设计、API、迁移说明、已知边界与完整截图见 [docs/UI_V2.md](../docs/UI_V2.md)。
 
 ## 工具使用增强（0.3.0）
@@ -34,6 +35,16 @@
 Linux 执行沙盒（Docker / WSL2+bwrap / local 回退）、`/work` 路径、断网策略与构建方法见 [sandbox/README.md](../sandbox/README.md)。
 
 > 工具审计复核（包括对 0.2.1 实测统计中“MCP 6 种 / 全部 10 种工具”的修正）见 [docs/TOOL_USAGE_AUDIT.md](../docs/TOOL_USAGE_AUDIT.md)。
+
+## 0.3.1 边界修复
+
+- **WSL2 沙盒挂载**：`workMount` 使用 `-o rw,uid=1000,gid=1000`，让 `bwrap` 降权到 uid 1000 后仍可写 `/work`。`bwrap` 在完成 drvfs 源绑定后添加 `--tmpfs /run` 与 `--tmpfs /home/ctf`，隐藏 `/run/vg-*-work|preset` 并提供可写 home；由于 `--tmpfs` 默认权限是 0755，`/tmp`、`/run`、`/home/ctf` 都显式使用 `--perms 01777`，确保 uid 1000 可写。同时通过 `--setenv HOME /home/ctf`、`USER=ctf`、`LOGNAME=ctf` 对齐降权后的用户身份，并设置 `DSH_HOME=/tmp/vanguard-home` 避免默认写入只读根目录。
+- **镜像构建**：`sandbox/Dockerfile.sandbox` 的 apt 列表加入 `cmake`，为 `keystone-engine` 等可能回退源码编译的依赖提供构建工具。
+- **单题沙盒回收**：删除题目、暂停题目（单题与全部）、冻结/归档题目、以及解题会话完成 solved 最终收尾轮次并排空队列后，控制器调用 `agent.dispose()` 与 `ctx.sandbox?.disposeChallenge(challenge.absDir)` 释放容器、WSL2 挂载和每题 MCP 进程。冻结/归档若遇到仍在运行的会话会等其空闲再释放；之后用户继续追问时可按需重建沙盒。
+- **`web_fetch` 公平竞赛策略**：解题会话处于离线静态题（`needsRemote === false`）时，`web_fetch` 从 `_toolSpecs` 移除且执行入口直接拒绝；即使允许联网，也在代码层拦截 Google、Bing、Baidu、DuckDuckGo、Sogou、Yandex 等通用搜索引擎及其子域，并在 solver 模式下逐跳检查重定向目标（最多 5 跳）。非 solver 角色不受此限制。
+- **自动解包后的路由刷新**：`runAutoTriage` 在 `unpack_archive` 成功后从宿主机读取 `分析/unpack` 下前 8 个文件（路径+文件名），重新调用 `classifyAndRouteChallenge` 刷新 `challenge.routing` 与 `agent.stallGuidance.primaryReference`；首轮题面列出解压产物，`_firstToolCallHint` 按工具类型优先指向具体载荷（PE/ELF、PCAP、图片、音频、压缩包、模型、文本等），找不到再回退原附件。
+
+新增回归：`npm run test:lifecycle`（`SANDBOX_LIFECYCLE_PASS`）覆盖自动解包刷新、按类型选择载荷提示、`web_fetch` 离线禁用与搜索引擎/重定向拦截、solved 收尾后释放资源，以及暂停、冻结、归档、删除时的释放；`test:sandbox` 增加对 WSL 挂载权限、`/run`、`/home/ctf`、`DSH_HOME` 与 Dockerfile `cmake` 的断言。
 
 ## 运行
 
@@ -165,10 +176,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
 
 # 构建安装包（先打包便携版，再压缩并嵌入安装器）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
-# 产物：dist\VanguardCTF-Setup-0.3.0.exe
+# 产物：dist\VanguardCTF-Setup-0.3.1.exe
 
 # 静默安装（可选）
-dist\VanguardCTF-Setup-0.3.0.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
+dist\VanguardCTF-Setup-0.3.1.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
 ```
 
 说明：
@@ -216,6 +227,7 @@ npm run test:workspaces
 npm run test:no-limit
 npm run test:tools
 npm run test:sandbox
+npm run test:lifecycle
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
@@ -224,6 +236,6 @@ npm run test:electron:v2
 npm run test:llm:real   # 需要 DEEPSEEK_API_KEY；使用合成题目的可选真实模型冒烟
 ```
 
-需要复现纯本地回归时设置 `$env:VANGUARD_SANDBOX='local'`；否则 0.3.0 会在检测到 Docker 镜像或 `vanguard-ctf-box` WSL2 发行版时启用沙盒。`test:sandbox` 在没有后端的机器上会明确跳过真实隔离检查，但始终验证 Docker/WSL 参数组成与本地回退。
+需要复现纯本地回归时设置 `$env:VANGUARD_SANDBOX='local'`；否则 0.3.x 会在检测到 Docker 镜像或 `vanguard-ctf-box` WSL2 发行版时启用沙盒。`test:sandbox` 在没有后端的机器上会明确跳过真实隔离检查，但始终验证 Docker/WSL 参数组成与本地回退。
 
 构建便携版/安装包时，`scripts/build-portable.ps1` 会先运行 `npm run build:web`，再把 `host/ui/app` 一起放入产物。

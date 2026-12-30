@@ -109,6 +109,64 @@ const TOOL_TEXT_OUTPUT = {
   },
 }
 
+// Snapshot of files extracted by runAutoTriage. The paths are relative to the
+// challenge directory and use forward slashes so they work in both local and
+// /work sandbox prompts.
+const UNPACK_HINT_LIMIT = 8
+const HINT_FILE_TYPES = {
+  binary: {
+    exts: ['.exe', '.dll', '.sys', '.scr', '.com', '.so', '.elf', '.bin', '.out', '.o', '.obj', '.dylib', '.ko', '.wasm', '.ocx', '.cpl', '.efi'],
+    magic: ['pe', 'elf', 'macho', 'wasm'],
+  },
+  pcap: {
+    exts: ['.pcap', '.pcapng', '.cap'],
+    magic: ['pcap', 'pcapng'],
+  },
+  image: {
+    exts: ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp', '.tif', '.tiff', '.ico', '.ppm', '.pgm', '.apng'],
+    magic: ['png', 'jpeg'],
+  },
+  audio: {
+    exts: ['.wav', '.mp3', '.flac', '.ogg', '.oga', '.m4a', '.aac', '.wma', '.amr', '.opus', '.aiff', '.au'],
+    magic: ['wav'],
+  },
+  archive: {
+    exts: ['.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.tbz2', '.xz', '.txz', '.apk', '.jar'],
+    magic: ['zip', 'apk_zip', 'gzip', '7z', 'rar'],
+  },
+  forensics: {
+    exts: ['.pdf', '.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.sqlite', '.sqlite3', '.db', '.wal', '.evtx', '.hiv', '.reg', '.kdbx', '.pyc', '.pyo', '.marshal', '.img', '.raw', '.dd', '.vhd', '.vhdx', '.vmdk', '.e01', '.ex01', '.mem', '.vmem', '.dmp', '.core', '.log'],
+    magic: ['sqlite', 'pdf'],
+  },
+  model: {
+    exts: ['.onnx', '.pt', '.pth', '.safetensors', '.h5', '.hdf5', '.pkl', '.pickle', '.npy', '.npz', '.gguf', '.tflite', '.caffemodel'],
+    magic: ['onnx_or_safetensors', 'npy', 'npz'],
+  },
+  data: {
+    exts: ['.pb', '.protobuf', '.bin', '.dat', '.msg', '.raw'],
+    magic: [],
+  },
+  text: {
+    exts: ['.txt', '.enc', '.b64', '.base64', '.hex', '.dat', '.log', '.csv', '.tsv', '.json', '.xml', '.yaml', '.yml', '.ini', '.cfg', '.conf', '.html', '.htm', '.js', '.py', '.md', '.rtf', '.eml'],
+    magic: [],
+  },
+}
+const HINT_TOOL_FILE_TYPES = {
+  vanguard_ctf_triage_file: ['any'],
+  vanguard_ctf_unpack_archive: ['archive'],
+  vanguard_ctf_bin_analyze: ['binary'],
+  vanguard_ctf_misc_pcap_analyze: ['pcap'],
+  vanguard_ctf_misc_png_inspect: ['image'],
+  vanguard_ctf_misc_image_deep: ['image'],
+  vanguard_ctf_misc_audio_analyze: ['audio'],
+  vanguard_ctf_misc_zip_attack: ['archive'],
+  vanguard_ctf_misc_forensics: ['forensics'],
+  vanguard_ctf_misc_text_decode: ['text'],
+  vanguard_ctf_codec_xor_decode: ['text'],
+  vanguard_ctf_protobuf_decode: ['data'],
+  vanguard_ctf_ai_model_forensics: ['model'],
+}
+
 function sameDirectory(a, b) {
   if (!a || !b) return false
   try {
@@ -1197,6 +1255,12 @@ export class CtfController {
         this.saveState()
         this.emitEvent('state_changed', { reason: 'model_recovered', challengeId: ch.id, updatedAt: ch.updatedAt })
       }
+      // The solved finalization turn has completed. Wait for the agent queue to
+      // drain, then release its container/mounts; a later follow-up can lazily
+      // recreate the sandbox if the user keeps working on this challenge.
+      if (ch.status === 'solved' && data?.reason?.kind === 'completed') {
+        this.releaseChallengeRuntimeWhenIdle(ch.id, { onlyIfSolved: true })
+      }
     } else if (role.kind === 'challenge-platform' && this.state.ctfImport) {
       const imp = this.state.ctfImport
       if (imp.modelError || imp.modelRetry || (imp.failoverCount || 0) > 0 || (imp.failedModelKeys?.length ?? 0) > 0) {
@@ -2091,6 +2155,50 @@ export class CtfController {
     } catch {
       return false
     }
+  }
+
+  /**
+   * Release the per-challenge sandbox (container or WSL mounts) and the
+   * per-challenge MCP process owned by the solver Agent. This never removes the
+   * agent or its conversation; a later follow-up can lazily recreate both.
+   */
+  disposeChallengeRuntime(challenge, agent = null) {
+    if (!challenge) return
+    const solver = agent || (challenge.solverSessionId ? this.ctx.agents?.get?.(challenge.solverSessionId) : null)
+    try {
+      solver?.dispose?.()
+    } catch (error) {
+      this.log('dispose challenge agent failed', challenge.id, error?.message ?? String(error))
+    }
+    try {
+      this.ctx.sandbox?.disposeChallenge?.(challenge.absDir)
+    } catch (error) {
+      this.log('dispose challenge sandbox failed', challenge.id, error?.message ?? String(error))
+    }
+  }
+
+  /**
+   * Wait until the solver has drained its queue before releasing resources.
+   * `onlyIfSolved` is used by the solved-finalization path so a stale timer
+   * cannot tear down a challenge that was reopened in the meantime.
+   */
+  releaseChallengeRuntimeWhenIdle(challengeId, { onlyIfSolved = false } = {}) {
+    const ch = this.state?.challenges?.[challengeId]
+    if (!ch) return
+    if (onlyIfSolved && ch.status !== 'solved') return
+    const sid = ch.solverSessionId
+    const agent = sid ? this.ctx.agents?.get?.(sid) : null
+    if (!agent) {
+      this.disposeChallengeRuntime(ch)
+      return
+    }
+    this.queueWhenIdle(agent, async () => {
+      const current = this.state?.challenges?.[challengeId]
+      if (!current) return
+      if (onlyIfSolved && current.status !== 'solved') return
+      if (this.agentRunning(current.solverSessionId)) return
+      this.disposeChallengeRuntime(current, agent)
+    })
   }
 
   roleUi(sessionId, role) {
@@ -3402,20 +3510,98 @@ export class CtfController {
     }
   }
 
-  _firstToolCallHint(tool, challenge) {
-    const attachment = challenge.attachments?.[0]?.file
-    const file = JSON.stringify(attachment ? `附件/${attachment}` : '附件/<文件>')
-    const hints = {
-      vanguard_ctf_triage_file: `vanguard_ctf_triage_file({ "file": ${file} })`,
-      vanguard_ctf_unpack_archive: `vanguard_ctf_unpack_archive({ "file": ${file}, "out": "分析/unpack" })`,
-      vanguard_ctf_bin_analyze: 'vanguard_ctf_bin_analyze({ "action": "bininfo", "file": "<解包后的二进制>" })',
-      vanguard_ctf_misc_pcap_analyze: `vanguard_ctf_misc_pcap_analyze({ "file": ${file} })`,
-      vanguard_ctf_lattice_solve: 'vanguard_ctf_lattice_solve({ "subcommand": "<按原语选择>", "args": [] })',
-      vanguard_ctf_web_quick_recon: 'vanguard_ctf_web_quick_recon({ "url": "<题目/靶机 URL>" })',
-      vanguard_ctf_web_js_recon: 'vanguard_ctf_web_js_recon({ "target": "<题目/靶机 URL 或本地文件>" })',
-      vanguard_ctf_wsl_safe_run: 'vanguard_ctf_wsl_safe_run({ "cmd": "<命令>" })',
+  /**
+   * Return the first extracted payload matching a hint file type. Matching by
+   * extension is cheap; magic sniffing catches extensionless PE/ELF/PCAP files.
+   */
+  _unpackedFileForHint(challenge, type) {
+    const files = Array.isArray(challenge?.autoTriage?.unpackedFiles) ? challenge.autoTriage.unpackedFiles : []
+    if (!files.length) return ''
+    if (type === 'any') return String(files[0]?.path || '')
+    const spec = HINT_FILE_TYPES[type]
+    if (!spec) return ''
+    for (const item of files) {
+      const rel = String(item?.path || '').replace(/\\/g, '/')
+      if (!rel) continue
+      const lower = rel.toLowerCase()
+      if ((spec.exts || []).some(ext => lower.endsWith(ext))) return rel
+      if (spec.magic?.length) {
+        const abs = path.resolve(challenge.absDir, rel)
+        const kinds = sniffAttachmentMagic([abs])
+        if (kinds.some(kind => spec.magic.includes(kind))) return rel
+      }
     }
-    return hints[tool] || `${tool}({ ...按工具 schema 填写参数... })`
+    return ''
+  }
+
+  /** Collect up to `limit` files below 分析/unpack, top-level files first. */
+  _collectUnpackedFiles(challenge, limit = UNPACK_HINT_LIMIT) {
+    const root = path.join(challenge.absDir, '分析', 'unpack')
+    const files = []
+    let visitedDirs = 0
+    const walk = (dir, depth) => {
+      if (files.length >= limit || depth > 6 || visitedDirs >= 2000) return
+      visitedDirs += 1
+      let entries
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name))
+      const subdirs = []
+      for (const entry of entries) {
+        if (files.length >= limit) return
+        if (entry.isSymbolicLink()) continue
+        if (entry.isDirectory()) {
+          subdirs.push(entry)
+          continue
+        }
+        if (!entry.isFile()) continue
+        const abs = path.join(dir, entry.name)
+        const rel = path.relative(challenge.absDir, abs).split(path.sep).join('/')
+        if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) continue
+        files.push({ name: entry.name, path: rel })
+      }
+      for (const entry of subdirs) {
+        if (files.length >= limit) return
+        walk(path.join(dir, entry.name), depth + 1)
+      }
+    }
+    walk(root, 0)
+    return files
+  }
+
+  _firstToolCallHint(tool, challenge) {
+    const attachment = challenge?.attachments?.[0]?.file
+    const original = attachment ? `附件/${attachment}` : ''
+    let unpacked = ''
+    for (const type of HINT_TOOL_FILE_TYPES[tool] || []) {
+      unpacked = this._unpackedFileForHint(challenge, type)
+      if (unpacked) break
+    }
+    // Prefer a concrete extracted payload; fall back to the original attachment.
+    const file = JSON.stringify(unpacked || original || '附件/<文件>')
+    switch (tool) {
+      case 'vanguard_ctf_triage_file': return `vanguard_ctf_triage_file({ "file": ${file} })`
+      case 'vanguard_ctf_unpack_archive': return `vanguard_ctf_unpack_archive({ "file": ${file}, "out": "分析/unpack" })`
+      case 'vanguard_ctf_bin_analyze': return `vanguard_ctf_bin_analyze({ "action": "bininfo", "file": ${file} })`
+      case 'vanguard_ctf_misc_pcap_analyze': return `vanguard_ctf_misc_pcap_analyze({ "file": ${file} })`
+      case 'vanguard_ctf_misc_png_inspect': return `vanguard_ctf_misc_png_inspect({ "file": ${file} })`
+      case 'vanguard_ctf_misc_image_deep': return `vanguard_ctf_misc_image_deep({ "file": ${file} })`
+      case 'vanguard_ctf_misc_audio_analyze': return `vanguard_ctf_misc_audio_analyze({ "file": ${file} })`
+      case 'vanguard_ctf_misc_zip_attack': return `vanguard_ctf_misc_zip_attack({ "file": ${file} })`
+      case 'vanguard_ctf_misc_forensics': return `vanguard_ctf_misc_forensics({ "file": ${file}, "kind": "auto" })`
+      case 'vanguard_ctf_misc_text_decode': return `vanguard_ctf_misc_text_decode({ "file": ${file} })`
+      case 'vanguard_ctf_codec_xor_decode': return `vanguard_ctf_codec_xor_decode({ "action": "codec", "file": ${file} })`
+      case 'vanguard_ctf_protobuf_decode': return `vanguard_ctf_protobuf_decode({ "target": ${file} })`
+      case 'vanguard_ctf_ai_model_forensics': return `vanguard_ctf_ai_model_forensics({ "action": "inspect", "file": ${file} })`
+      case 'vanguard_ctf_lattice_solve': return 'vanguard_ctf_lattice_solve({ "subcommand": "<按原语选择>", "args": [] })'
+      case 'vanguard_ctf_web_quick_recon': return 'vanguard_ctf_web_quick_recon({ "url": "<题目/靶机 URL>" })'
+      case 'vanguard_ctf_web_js_recon': return 'vanguard_ctf_web_js_recon({ "target": "<题目/靶机 URL 或本地文件>" })'
+      case 'vanguard_ctf_wsl_safe_run': return 'vanguard_ctf_wsl_safe_run({ "cmd": "<命令>" })'
+      default: return `${tool}({ ...按工具 schema 填写参数... })`
+    }
   }
 
   _skillCallsForPrompt(route) {
@@ -3458,6 +3644,15 @@ export class CtfController {
         lines.push('【unpack_archive 输出开始】')
         lines.push(data.unpack.text || '(无输出)')
         lines.push('【unpack_archive 输出结束】')
+      }
+    }
+    const unpackedFiles = Array.isArray(data.unpackedFiles) ? data.unpackedFiles.slice(0, UNPACK_HINT_LIMIT) : []
+    if (unpackedFiles.length) {
+      lines.push('')
+      lines.push(`- 解压产物（已刷新路由；前 ${unpackedFiles.length} 个文件，后续工具可直接引用这些相对路径）：`)
+      for (const file of unpackedFiles) {
+        const rel = String(file?.path || file?.name || '').trim()
+        if (rel) lines.push(`  - \`${rel}\``)
       }
     }
     lines.push('')
@@ -3515,10 +3710,42 @@ export class CtfController {
       autoTriage.unpack = isArchive
         ? await run('unpack_archive', { file: fileArg, out: outArg }, 60000)
         : { skipped: 'not_archive' }
+      autoTriage.unpackedFiles = autoTriage.unpack?.ok
+        ? this._collectUnpackedFiles(challenge, UNPACK_HINT_LIMIT)
+        : []
     } catch (error) {
       autoTriage.error = short(error?.message ?? String(error), 500)
     }
+    if (!Array.isArray(autoTriage.unpackedFiles)) autoTriage.unpackedFiles = []
     challenge.autoTriage = autoTriage
+    // Unpacking often reveals the real workload (PE/ELF, PCAP, image, audio...).
+    // Re-route with the extracted payloads so the first tool hints and the stall
+    // reference card point at the actual content instead of the wrapper archive.
+    if (autoTriage.unpack?.ok && autoTriage.unpackedFiles.length > 0) {
+      const originalNames = (challenge.attachments ?? []).map(item => String(item?.file ?? '')).filter(Boolean)
+      const originalPaths = originalNames.map(name => path.join(challenge.absDir, '附件', name))
+      const unpackedPaths = autoTriage.unpackedFiles.map(item => path.resolve(challenge.absDir, item.path))
+      const routing = classifyAndRouteChallenge({
+        title: challenge.title,
+        description: challenge.description,
+        category: challenge.category,
+        filenames: [...originalNames, ...autoTriage.unpackedFiles.map(item => item.name)],
+        // Put the extracted payloads first: sniffAttachmentMagic inspects at
+        // most the first 8 paths and the payload determines the archetype.
+        attachmentPaths: [...unpackedPaths, ...originalPaths].filter(existsFile),
+      })
+      challenge.routing = routing
+      if (agent) {
+        agent.stallGuidance = {
+          ...(agent.stallGuidance || {}),
+          primaryReference: Array.isArray(routing.references) && routing.references[0]
+            ? routing.references[0]
+            : 'hard-challenge-playbook.md',
+          category: challenge.category || '',
+          title: challenge.title || '',
+        }
+      }
+    }
     challenge.updatedAt = nowIso()
     this.saveState()
     return autoTriage
@@ -4139,6 +4366,9 @@ export class CtfController {
       }
       if (nextEx) {
         this.purgePendingContainerStarts(ch.id)
+        // Freezing excludes the challenge from auto scheduling. Release its
+        // sandbox once the solver is idle (never tear it down mid-turn).
+        this.releaseChallengeRuntimeWhenIdle(ch.id)
       }
     }
     if (patch.preferredSkills !== undefined) {
@@ -4175,6 +4405,7 @@ export class CtfController {
     if (patch.archived !== undefined) {
       ch.archived = Boolean(patch.archived)
       changes.push(ch.archived ? '已归档' : '已取消归档')
+      if (ch.archived) this.releaseChallengeRuntimeWhenIdle(ch.id)
     }
     if (patch.customNotes !== undefined) {
       const nextNotes = String(patch.customNotes ?? '').trim().slice(0, 2000)
@@ -4322,6 +4553,7 @@ export class CtfController {
         this.nextStartToken(ch.id)
         this.startingSolvers.delete(ch.id)
         this.clearAutoSubmitTimeout(ch.id)
+        this.disposeChallengeRuntime(ch)
         if (ch.status === 'running') {
           ch.status = 'paused'
           ch.updatedAt = nowIso()
@@ -4377,6 +4609,7 @@ export class CtfController {
     if (agent) {
       try { agent.cancel?.({ kind: 'user' }) } catch (err) { this.log('cancel solver failed', err) }
     }
+    this.disposeChallengeRuntime(ch, agent)
     if (!['solved', 'candidate'].includes(ch.status)) {
       ch.status = 'paused'
     }
@@ -4534,6 +4767,7 @@ export class CtfController {
         if (agent) {
           try { agent.cancel?.({ kind: 'user' }) } catch { /* ignore */ }
         }
+        this.disposeChallengeRuntime(ch, agent)
         ch.status = 'paused'
         ch.awaitingAttention = false
         ch.updatedAt = nowIso()
@@ -4570,6 +4804,8 @@ export class CtfController {
     if (agent) {
       try { agent.cancel?.({ kind: 'user' }) } catch { /* ignore */ }
     }
+    // Release the container/WSL mounts before removing the challenge directory.
+    this.disposeChallengeRuntime(ch, agent)
     if (solverSid && this.state.sessionRoles?.[solverSid]) {
       delete this.state.sessionRoles[solverSid]
     }
@@ -6558,6 +6794,9 @@ export class CtfController {
           { roleBucket: 'solver', challengeId: challenge.id },
         )
       }
+      // The finalization wake above is queued on the solver; resources are
+      // released only after that queue (including the last cleanup turn) drains.
+      this.releaseChallengeRuntimeWhenIdle(challenge.id, { onlyIfSolved: true })
       if (this.autoManageContainersEnabled() && (challenge.container?.status === 'running' || (this.state?.ctfImport?.activeContainers ?? []).includes(challenge.id)) && this.state?.ctfImport?.roles?.platform?.sessionId) {
         try { this.requestContainerAction(challenge.id, 'stop', '题目已解出，自动释放容器槽位') } catch { /* ignore */ }
       }
@@ -7231,6 +7470,7 @@ export class CtfController {
         { roleBucket: 'solver', challengeId: challenge.id },
       )
     }
+    this.releaseChallengeRuntimeWhenIdle(challenge.id, { onlyIfSolved: true })
     if (this.autoManageContainersEnabled() && (challenge.container?.status === 'running' || (this.state?.ctfImport?.activeContainers ?? []).includes(challenge.id)) && this.state?.ctfImport?.roles?.platform?.sessionId) {
       try { this.requestContainerAction(challenge.id, 'stop', '题目已解出，自动释放容器槽位') } catch { /* ignore */ }
     }

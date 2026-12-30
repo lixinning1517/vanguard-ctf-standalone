@@ -1,4 +1,4 @@
-# 工具使用审计复核（0.2.1 实测数据）与 0.3.0 改进映射
+# 工具使用审计复核（0.2.1 实测数据）与 0.3.0/0.3.1 改进映射
 
 本文件复核 2026-12-31 的 PolarCTF 三题实测（Vanguard CTF Standalone **0.2.1** 源码基线、运行期 `/health` 为 0.2.0 旧包，模型 `deepseek-chat` → 实际 `deepseek-flash`，三题均本地解出，未提交平台）。原始数据来自：
 
@@ -81,7 +81,7 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 | 长程只刷 bash / Python | 连续 12 / 28 步通用步骤后追加停滞提醒，建议读参考卡并用 case board 排重；同一会话最多 2 次 |
 | MCP 依赖不全 | 可选 Linux 沙盒镜像内置 `/opt/vanguard-venv`（dpkt/lief/unicorn/capstone/gmpy2/z3 等），沙盒内 MCP 与 bash 共享 `/work`；宿主模式继续探测并提示缺库 |
 | PowerShell/CLIXML 噪声、WSL 乱码 | PowerShell 关闭进度流并清理 CLIXML；WSL 子进程输出按 UTF-16LE/UTF-8 自动解码 |
-| 静态题搜索风险 | 系统与首轮提示词明确禁止搜索引擎检索本题/历届公开 WP；静态题的 Linux 沙盒 bash 断网；`web_fetch` 仍是宿主工具，由行为规则约束 |
+| 静态题搜索风险 | 系统与首轮提示词明确禁止搜索引擎检索本题/历届公开 WP；静态题的 Linux 沙盒 bash 断网；0.3.0 的 `web_fetch` 仍是宿主工具，由行为规则约束（0.3.1 起改为代码级禁用与搜索引擎硬拦截，见下节） |
 
 实现入口：`host/agent.mjs`、`host/context.mjs`、`host/env-probe.mjs`、`host/paths.mjs`、`host/mcp.mjs`、`host/sandbox.mjs`、`dsh-ctf/lib/router.js`、`dsh-ctf/lib/controller.js`、`dsh-guosai-preset/persona.standalone-solver.md`。
 
@@ -97,3 +97,28 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 
 - 本机没有 Docker 镜像，也没有 WSL 分发版；`npm run test:sandbox` 的真实隔离部分明确显示 `SKIPPED`。需要 `docker build -t vanguard-ctf-sandbox:0.3 -f sandbox/Dockerfile.sandbox sandbox/` 或导入 `vanguard-ctf-box` 后再跑一遍，验证 `/work` 可见、宿主盘符不可见、沙盒 venv 依赖完整和沙盒内 MCP 调用。
 - 0.3.0 尚未重新用真实 DeepSeek 跑三题；因此不能声称新版本已经达到“MCP 成功率 >95%、步数显著下降”的复测指标。0.3.0 的自动化测试仅验证逻辑与参数，不替代真实模型行为测试。
+
+## 8. 0.3.1 边界补丁（0.3.0 审阅后）
+
+0.3.0 审阅通过后，在构建真实沙盒镜像与 DeepSeek 真题复测之前补了 5 个边界修复：
+
+| 问题 | 0.3.1 改动 |
+| --- | --- |
+| WSL2 下 `/work` 在降权到 uid 1000 后不可写 | work drvfs 挂载改为 `-o rw,uid=1000,gid=1000`；preset 保持 `-o ro` |
+| 跨题可见 `/run/vg-*-work|preset`，且 `~` 不可写 | `bwrap` 先完成 preset/work 源绑定，再用 `--tmpfs /run` 隐藏 /run，并用 `--tmpfs /home/ctf` 提供 home；因 `--tmpfs` 默认 0755，`/tmp`、`/run`、`/home/ctf` 均加 `--perms 01777` |
+| 工具默认写只读根文件系统；UID 降权后 HOME/USER 仍指向 root | `--setenv DSH_HOME /tmp/vanguard-home`；`--setenv HOME /home/ctf`、`USER=ctf`、`LOGNAME=ctf` |
+| `keystone-engine` 等源码编译缺构建工具 | `sandbox/Dockerfile.sandbox` 的 apt 列表加入 `cmake` |
+| 单题容器/MCP 与 WSL 挂载长期不回收 | 删除、暂停、冻结/归档、solved 收尾空闲后调用 `agent.dispose()` + `ctx.sandbox?.disposeChallenge(challenge.absDir)` |
+| 离线静态题仍可调用 `web_fetch`，联网可搜公开 WP | solver 且离线时从 `_toolSpecs` 移除并拒绝执行；联网时在代码层拦截 Google/Bing/Baidu/DuckDuckGo/Sogou/Yandex/Yahoo 等及子域，solver 模式逐跳检查重定向 |
+| 解包后路由与首步提示仍指向压缩包 | `runAutoTriage` 采集 `分析/unpack` 下前 8 个文件，刷新 `challenge.routing` 与 `agent.stallGuidance.primaryReference`，首步提示按工具类型指向匹配载荷（如 `分析/unpack/shell.exe`） |
+
+0.3.1 新增验证（本机，`VANGUARD_SANDBOX=local`）：
+
+- `npm run test:lifecycle`（`SANDBOX_LIFECYCLE_PASS`）：真实 MCP 自动解包后的前 8 文件采集/路由/参考卡/首步提示、按类型选择载荷与回退、搜索引擎与重定向拦截、离线 `web_fetch` 移除与拒绝、solved 收尾与暂停/冻结/归档/删除时的资源回收。
+- `npm run test:sandbox`（`SANDBOX_SMOKE_LOCAL_FALLBACK_PASS`）：新增 WSL 挂载权限、`/run`、`/home/ctf`、`DSH_HOME`、绑定顺序与 Dockerfile `cmake` 断言；真实隔离检查仍为 `SKIPPED`。
+- 既有回归与构建结果见 `docs/UI_V2.md` 的 0.3.1 验收记录。
+
+仍然未完成：
+
+- 本机没有 Docker 镜像或 `vanguard-ctf-box` 分发版，因此 0.3.1 的真实沙盒隔离（包括 WSL uid 1000 写入、`/run` 隐藏和 `DSH_HOME`）尚未实跑；仍需在有后端的机器上构建并执行 `npm run test:sandbox`。
+- 0.3.1 尚未用真实 DeepSeek 复测三题；0.3.0/0.3.1 的自动化只验证逻辑、参数和脚本化模型流程，不替代真实模型行为测试。
