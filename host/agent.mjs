@@ -708,8 +708,17 @@ export class Agent {
       }, {
         timeline: source?.kind === 'user' ? { kind: 'user', id: userId, text: userText, source } : undefined,
       })
-      const maxSteps = Math.max(1, Math.min(200, this.host.maxStepsPerTurn || 60))
-      for (let step = 1; step <= maxSteps; step++) {
+      // No default step ceiling: A solver keeps going until it finishes, the user stops it,
+      // or the model fails. VANGUARD_MAX_STEPS is an explicit opt-in guard for tests only.
+      const configuredStepLimit = Number(this.host.maxStepsPerTurn)
+      const stepLimit = Number.isFinite(configuredStepLimit) && configuredStepLimit > 0
+        ? Math.floor(configuredStepLimit)
+        : 0
+      for (let step = 1; ; step++) {
+        if (stepLimit > 0 && step > stepLimit) {
+          reason = { kind: 'completed', note: 'max_steps' }
+          break
+        }
         this._step = step
         if (this._abort.signal.aborted) { reason = { kind: 'aborted' }; break }
         let text = ''
@@ -881,9 +890,8 @@ export class Agent {
           this._history.push({ role: 'tool', tool_call_id: call.id, content })
         }
         try { this.host.saveSession?.(this) } catch { /* ignore */ }
-        if (step === maxSteps) reason = { kind: 'completed', note: 'max_steps' }
       }
-      if (!reason) reason = { kind: 'completed', note: 'max_steps' }
+      if (!reason) reason = { kind: 'completed' }
     } catch (error) {
       if (error?.name === 'AbortError' || error?.code === 'ABORTED' || this._abort.signal.aborted) {
         reason = { kind: 'aborted' }

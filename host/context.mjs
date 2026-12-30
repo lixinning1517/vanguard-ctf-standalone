@@ -259,7 +259,7 @@ export function createHostContext({ home }) {
     home,
     root: null,
     systemPrompt,
-    maxStepsPerTurn: Number(process.env.VANGUARD_MAX_STEPS || 80),
+    maxStepsPerTurn: Number(process.env.VANGUARD_MAX_STEPS || 0),
     maxTokensPerCall: Number(process.env.VANGUARD_MAX_TOKENS || 0) || undefined,
     skillRoot,
     skills,

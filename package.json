@@ -1,7 +1,7 @@
 {
   "name": "vanguard-ctf-standalone",
   "productName": "Vanguard CTF",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",
@@ -15,6 +15,7 @@
     "build": "npm run build:web",
     "test:mcp": "node host/mock/mcp-skill-test.mjs",
     "test:workspaces": "node host/mock/workspace-api-test.mjs",
+    "test:no-limit": "node host/mock/agent-no-step-limit-test.mjs",
     "test:migration": "node host/mock/workspace-migration-test.mjs",
     "test:ui:v2": "node host/mock/ui-v2-test.mjs",
     "test:ui:controls": "node host/mock/ui-v2-controls-test.mjs",

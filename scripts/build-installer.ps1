@@ -26,7 +26,7 @@ Write-Output 'compressing portable payload...'
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$version = '0.2.0'
+$version = '0.2.1'
 $installer = Join-Path $dist "VanguardCTF-Setup-$version.exe"
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $source = Join-Path $root 'installer\VanguardInstaller.cs'

@@ -1,4 +1,6 @@
-# Vanguard CTF 0.2.0 — 工作空间、题目与独立会话工作台
+# Vanguard CTF 0.2.x — 工作空间、题目与独立会话工作台
+
+> **0.2.1**：移除解题 Agent 的默认每轮步数上限。默认情况下 Agent 会持续运行到模型自行结束、用户暂停/停止或模型异常；`VANGUARD_MAX_STEPS` 仅作为开发/测试可选的显式护栏，未设置时不限步。
 
 本次升级保留独立宿主、Agent 运行时、Electron 外壳和 vanguard 高级能力，新增了产品级的工作空间层与一套 React + TypeScript + Vite 桌面工作台。旧工作台仍可通过 `/legacy` 或「高级工作台」入口打开。
 
@@ -131,6 +133,7 @@ host/
 npm run typecheck:web
 npm run build:web
 npm run test:workspaces
+npm run test:no-limit
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
@@ -141,15 +144,28 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 
 本次实际结果（2026-12-30 至 2026-12-31）：
 
+- 0.2.1 最终代码复跑（2026-12-31）：`typecheck:web`、`test:workspaces`、`test:migration`、`test:no-limit`、三项浏览器 E2E 与打包版 Electron 冒烟全部通过。
 - `tsc --noEmit`：通过。
 - `test:workspaces`：通过。覆盖双工作空间、真实并发保护、输入/输出 Token、SSE ready/state、重启恢复、题目导出、归档、删除工作空间与本地受管目录。
+- `test:no-limit`：通过。模拟 85 次工具调用后给出最终回答（共 86 次模型调用），默认配置下没有被 80 步上限截断；`VANGUARD_MAX_STEPS` 只在显式配置时启用。
 - `test:migration`：通过。旧 pointer+state 自动迁移，损坏注册表自动备份并恢复默认空间。
 - `test:ui:v2`：通过，0 控制台错误。真实浏览器覆盖欢迎页、空状态、拖拽导入多附件、创建后启动 Agent（测试中使用脚本化 LLM，工具/文件/会话均为真实）、追加附件、编辑题目、文件树与 Markdown 预览、题解导出、运行后追问、搜索、卡片/列表切换、第二工作空间隔离、返回会话恢复历史、工作空间/模型设置、深浅主题、宿主重启并重载页面后的恢复，以及同一页面断网后 SSE 自动重连并继续发送/接收消息。
 - `test:ui:controls`：通过，0 控制台错误。覆盖运行中→暂停→切换模型→继续→清空排队并停止、候选结果确认、题目归档/取消归档、删除当前工作空间并删除本地受管目录。
 - `test:ui:nomodel`：通过，0 控制台错误。无 API Key 时显示模型未配置提醒；开始任务会引导到模型设置，并显示「尚未配置 Key」。
-- `test:electron:v2`：开发态、打包后的便携版 `release/VanguardCTF/VanguardCTF.exe`、以及静默安装到临时目录的安装版均通过。Electron 窗口加载、preload 桥接（选择目录/打开目录/打开旧工作台）、创建工作空间和题目、旧高级工作台新窗口均可工作，0 控制台错误；安装版临时目录在测试后已清理。
-- `scripts/build-installer.ps1`：成功构建 `dist/VanguardCTF-Setup-0.2.0.exe`（约 216.4 MB，SHA-256 `646799E092CF4403F93FACD43E1B1931E2A67D6B90DA85377A74D2E6CBC8C2F3`），便携版与安装包均包含新 UI 和桌面 preload。
-- `real-llm-smoke.mjs`（真实 DeepSeek，可选）：通过。用一道合成 Base64 题目确认真实模型、工具调用、flag 上报、时间线、输入/输出 Token 统计在 0.2.0 下均正常；该测试只生成临时工作空间，不接触真实比赛数据。自动化 UI 截图仍来自脚本化模型以保持可重复和零额度消耗。
+- `test:electron:v2`：开发态、打包后的便携版 `release/VanguardCTF/VanguardCTF.exe`、以及静默安装到临时目录的安装版均通过。Electron 窗口加载、preload 桥接（选择目录/打开目录/打开旧工作台）、创建工作空间和题目、旧高级工作台新窗口均可工作，0 控制台错误；安装版临时目录在测试后已清理。0.2.1 打包版于 2026-12-31 复跑通过（`ELECTRON_V2_PASS`，0 控制台错误）。
+- `scripts/build-installer.ps1`：成功构建 `dist/VanguardCTF-Setup-0.2.1.exe`（约 216.4 MB，SHA-256 `05ECC81DE32797209F962A78B000D32ACB15271E4096E89F3121CFD526FCA8CB`），便携版与安装包均包含新 UI 和桌面 preload。
+- `real-llm-smoke.mjs`（真实 DeepSeek，可选）：通过。用一道合成 Base64 题目确认真实模型、工具调用、flag 上报、时间线、输入/输出 Token 统计在 0.2.x 下均正常；该测试只生成临时工作空间，不接触真实比赛数据。自动化 UI 截图仍来自脚本化模型以保持可重复和零额度消耗。
+
+### 0.2.1 取消步数上限的真实题目验证
+
+2026-12-31 用全新隔离工作空间从 PolarCTF 导入 3 道静态附件题，使用真实 DeepSeek `deepseek-chat` 运行，未向平台提交 Flag：
+
+- 0.2.0 的 80 步上限下：Misc #121 在第 18 次累计调用时上报 Flag（初始解题轮 21 次调用，自动收尾后总调用 24 次）；Crypto #179 与 Reverse #234 达到 `max_steps` 暂停，当时本地未解出。
+- 移除默认步数上限并用新代码继续原会话后：`keyboard2.0` 在第 85 次累计调用时上报 Flag（自动收尾后总调用 95 次），`shell` 在第 84 次累计调用时上报 Flag（自动收尾后总调用 91 次），并各自补齐 `wp.md` 与 `解题脚本/`。
+- 最终 3/3 本地解出；累计 210 次模型调用，输入 8,204,212 Token、输出 47,260 Token、总计 8,251,472 Token，活跃时长约 425.7 秒。
+- 独立复验：Misc 的题解、`本题flag.txt` 与重组流一致；Crypto 的 `solve.py` 重新计算得到已记录 Flag；Reverse 的 `unpack_and_find_flag.py --native` 复跑通过（输入 Flag 时程序输出 `success`）。
+- 结论：不设步数上限后，两个原本被 80 步截断的会话在保留历史上下文的情况下继续推进并完成。结果仅本地判定，未提交 PolarCTF。
+- 逐题工具调用、Skill 读取（三道题均为 0 次）、耗时、Token/费用估算与错误日志见实测目录中的脱敏运行报告 `RUN-REPORT-2026-12-31.md`（完整明细另存为同名 JSON 与 `tool-calls-2026-12-31.csv`）；结果摘要见同目录 `EVALUATION-0.2.1.md`。
 
 ### 关于测试数据
 

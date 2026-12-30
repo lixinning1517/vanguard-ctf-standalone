@@ -10,13 +10,14 @@
 - MCP：`host/mcp.mjs` 以 stdio 方式拉起 `vanguard_mcp.py`，暴露 28 个 `vanguard_ctf_*` 工具
 - skills：`skill({name})` 读取 `SKILL.md`，`skill({name, reference})` 读取参考卡（`guosai-2026` / `ctf-mobile`）
 
-## 现代桌面工作台（0.2.0）
+## 现代桌面工作台（0.2.x）
 
 - 新的主界面位于 `/`，技术栈为 React 18 + TypeScript + Vite，源码在 `web/`，构建产物在 `host/ui/app/`。旧工作台保留在 `/legacy`，左侧栏的「高级工作台」会在独立的 Electron 窗口打开它。
 - 产品层工作空间注册表保存在 `<VANGUARD_HOME>/app-workspaces.json`；每个工作空间选择的本地目录仍然保存 vanguard 的 `.ctf/state.json`、`CTF/`、`理论题/`、`最终题解wp/`。旧版单根目录 pointer + state 数据会自动迁移为默认工作空间。
 - 新 UI 的宿主 API：`/host/workspaces*`、`/host/overview`、`/host/events`（SSE）、`/host/session*`、`/host/challenge/files|file|export|archive|delete|stop|remote`、`/host/open-dir`。原有 `/ctf-plugin/api/*` 与旧页面继续保留。
 - 独立会话工作目录通过兼容服务 `workingDirectory` 绑定并按 Agent 持久化；时间线、流式事件、输入/输出 Token、活跃时长、题目活动摘要和会话模型都来自真实运行数据。
 - 工作空间切换采用安全策略：有运行中/启动中任务时拒绝切换并保持任务运行；不跨工作空间并发执行。删除工作空间时可选择只移除应用记录，或输入名称确认后删除 Vanguard 受管目录（不删除工作空间根目录）。
+- 从 0.2.1 起，解题 Agent **默认没有每轮步数上限**：不再在 80 次模型调用后自动结束本轮；只有模型自行结束、用户暂停/停止或模型异常时才停下。仅在显式设置 `VANGUARD_MAX_STEPS` 时启用测试用途的步数护栏。
 - 详细设计、API、迁移说明、已知边界与完整截图见 [docs/UI_V2.md](../docs/UI_V2.md)。
 
 ## 运行
@@ -121,7 +122,7 @@ PolarCTF（https://www.polarctf.com）是 CTFd 风格的自研 SPA 平台，登�
 
 - 每个 Agent 会话仍统计模型调用次数、Token 用量、活跃时长（模型调用 + 工具执行，跨多轮累计；空闲时间不计）；Token 优先使用模型返回的 `usage.total_tokens`，没有 usage 时按输入/输出字符数 ÷ 4 估算。
 - **强制预算已取消（0.1.6）**：不再因为调用次数/Token/时长自动暂停题目，也不再提供预算设置界面；`budget.json` 与 `/host/settings/budget` 已移除。
-- 题目只在模型自己结束本轮、用户点击「暂停/停止」或模型异常时停下；「继续」/「一键开始」调用 `/host/challenge/start`、`/host/challenge/start-all` 恢复调度。用量计数现在按会话持续累计，不再因继续而清零；新版界面会在「用量」页同时展示本题会话累计和工作空间历史累计。
+- 题目只在模型自己结束本轮、用户点击「暂停/停止」或模型异常时停下；「继续」/「一键开始」调用 `/host/challenge/start`、`/host/challenge/start-all` 恢复调度。用量计数现在按会话持续累计，不再因继续而清零；新版界面会在「用量」页同时展示本题会话累计和工作空间历史累计。默认没有每轮模型调用步数上限；`VANGUARD_MAX_STEPS` 仅在显式设为正整数时生效（开发/自动化测试）。
 - 历史评测记录中出现的“预算耗尽暂停”是 0.1.5 及更早版本的行为。
 
 ## 应用内模型配置（新版左侧栏「模型设置」/ 旧版顶栏「设置」）
@@ -149,10 +150,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
 
 # 构建安装包（先打包便携版，再压缩并嵌入安装器）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
-# 产物：dist\VanguardCTF-Setup-0.2.0.exe
+# 产物：dist\VanguardCTF-Setup-0.2.1.exe
 
 # 静默安装（可选）
-dist\VanguardCTF-Setup-0.2.0.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
+dist\VanguardCTF-Setup-0.2.1.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
 ```
 
 说明：
@@ -197,6 +198,7 @@ dist\VanguardCTF-Setup-0.2.0.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
 npm run typecheck:web
 npm run build:web
 npm run test:workspaces
+npm run test:no-limit
 npm run test:migration
 npm run test:ui:v2
 npm run test:ui:controls
