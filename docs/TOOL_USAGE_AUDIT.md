@@ -139,8 +139,8 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 
 - `pip check` 无冲突，Dockerfile 内 25 个 Python 发行包全部可导入。
 - `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`；`sudo node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。
-- 云端 run [52906563395](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52906563395)（head `36d83ff`）成功；Artifact `vanguard-rootfs`（ID `18305443805`）中的 `vanguard-rootfs.tar.gz`：245,253,205 字节（233.9 MiB），SHA-256 `83834883e7dd57b432d856c8d3f5e4fb0d930db218d56969c4a9e4bc222c8b82`。
-- 0.4.0 安装包：469,039,616 字节（447.3 MB），SHA-256 `8858891c58f36d04592494fa539b13f12752eac2b27013aafc3fd311577eef87`；已用云端 rootfs 重新打包，静默安装后的 rootfs 哈希与 Artifact 匹配，Electron E2E `ELECTRON_V2_PASS`，0 控制台错误。
+- 云端 run [52909880244](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52909880244)（tag `v0.4.0`，head `dc9f020`）成功，包含 tag Release 发布步骤；Artifact `vanguard-rootfs`（ID `18307760831`）中的 `vanguard-rootfs.tar.gz`：245,252,682 字节（233.9 MiB），SHA-256 `4fcf8d32ddea6c06dad5bee112ac1e1bd8a554a4ace2f3d9eebb1104c3e2fe3a`。
+- 0.4.0 安装包：469,033,472 字节（447.3 MB），SHA-256 `892ec1967c8378acb9628eb493aa467e2db7968f300e27feffeb0ad09bd56e34`；已用该 tag 云构建 rootfs 重新打包，静默安装后的 rootfs 哈希与 Artifact 匹配，Electron E2E 在 auto/local 模式均 `ELECTRON_V2_PASS`，0 控制台错误。
 - 本机 Windows 实际状态为 `wsl_not_installed`、无分发版、rootfs 已识别；安装版以默认 `auto` 模式运行的 Electron E2E 通过，真实显示一键开启入口且不触发导入。
 
 仍未完成：真实 Windows/WSL2 的 `vanguard-ctf-box` 首次导入与一键开启 UAC 流程未在 Linux 节点执行；真实 DeepSeek 三题复测需要模型凭据。

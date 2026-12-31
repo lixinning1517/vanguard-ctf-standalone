@@ -61,7 +61,7 @@ Linux 执行沙盒（Docker / WSL2+bwrap / local 回退）、`/work` 路径、�
 
 - `npm run test:sandbox-setup`（`SANDBOX_SETUP_PASS`）：WSL 内核/发行版输出解析、离线 rootfs 导入状态机与精确 `wsl --import` 参数、UAC 启用命令，以及三个 `/app/sandbox/*` 接口。
 - `npm run test:ui:sandbox`（`UI_SANDBOX_SETUP_PASS`）：模拟 Windows 未启用 WSL2，验证顶部按钮、设置页状态段、共享的「已发起安装」状态与 `/app/sandbox/enable-wsl` 调用；使用测试桩，不会触发真实 UAC。
-- 2026-12-31 UTC 云端 GitHub Actions run [52906563395](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52906563395)（head `36d83ff`）全步骤成功，Artifact `vanguard-rootfs`（ID `18305443805`）为 245,253,205 字节（233.9 MiB），SHA-256 `83834883e7dd57b432d856c8d3f5e4fb0d930db218d56969c4a9e4bc222c8b82`。`VanguardCTF-Setup-0.4.0.exe` 已改用该云端 rootfs 重新打包：469,039,616 字节，SHA-256 `8858891c58f36d04592494fa539b13f12752eac2b27013aafc3fd311577eef87`；静默安装后 rootfs 哈希匹配，安装版 Electron E2E 通过。真实 Windows/WSL2 导入未在该 Linux 节点验证。
+- 2026-12-31 UTC tag `v0.4.0` 触发的云端 GitHub Actions run [52909880244](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52909880244)（head `dc9f020`）全步骤成功，包含 tag Release 发布；Artifact `vanguard-rootfs`（ID `18307760831`）与 Release 中的 rootfs 为 245,252,682 字节（233.9 MiB），SHA-256 `4fcf8d32ddea6c06dad5bee112ac1e1bd8a554a4ace2f3d9eebb1104c3e2fe3a`。`VanguardCTF-Setup-0.4.0.exe` 已用该 tag 云端 rootfs 重新打包：469,033,472 字节，SHA-256 `892ec1967c8378acb9628eb493aa467e2db7968f300e27feffeb0ad09bd56e34`；静默安装后 rootfs 哈希匹配，安装版 Electron E2E 在 auto/local 模式通过。真实 Windows/WSL2 导入未在该 Linux 节点验证。
 - 无后端的本机 `test:sandbox` 仍会打印 `SKIPPED`，但 workflow 中请求 `docker` 时缺失后端会直接失败。
 
 ## 运行
