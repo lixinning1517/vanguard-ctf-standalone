@@ -142,6 +142,7 @@ export class LocalLlm {
     try {
       response = await fetch(joinUrl(provider.baseURL, '/chat/completions'), {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'content-type': 'application/json',
           authorization: `Bearer ${apiKey}`,

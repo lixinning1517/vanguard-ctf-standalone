@@ -18,7 +18,11 @@ try {
   const errors = []
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('pageerror', error => errors.push('pageerror: ' + error.message))
-  await page.goto(url, { waitUntil: 'load', timeout: 30000 })
+  const target = new URL(url)
+  if (process.env.VANGUARD_TEST_TOKEN && target.hostname === '127.0.0.1') {
+    target.hash = 'access=' + process.env.VANGUARD_TEST_TOKEN
+  }
+  await page.goto(target.href, { waitUntil: 'load', timeout: 30000 })
   await page.waitForTimeout(4000)
   const text = await page.evaluate(() => document.body.innerText.slice(0, 6000))
   await page.screenshot({ path: out, fullPage: false })

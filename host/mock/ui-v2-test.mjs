@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // Deterministic browser E2E for the Vanguard CTF 0.2 workspace UI.
 // The LLM is scripted inside this test only; workspaces, challenges, files and sessions are real.
 import fs from 'node:fs'
@@ -86,8 +87,9 @@ let scripted = async function* (selection, payload) {
   for (const chunk of chunks) yield chunk
 }
 
-process.env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || 'ui-test-placeholder-key'
+process.env.DEEPSEEK_API_KEY = 'ui-test-placeholder-key'
 let host = await startHost({ home, port: 0 })
+host.context.sandbox.authorizeLocal()
 host.context.llm.stream = scripted
 const port = host.port
 let base = `http://127.0.0.1:${port}`
@@ -139,7 +141,7 @@ async function clickSidebarWorkspace(name) {
 }
 
 try {
-  await page.goto(base + '/', { waitUntil: 'load', timeout: 30000 })
+  await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
   await page.getByRole('button', { name: '创建第一个工作空间', exact: true }).waitFor({ timeout: 20000 })
   await shot('01-welcome-dark.png')
 
@@ -324,9 +326,11 @@ try {
   const previousPort = host.port
   await host.close()
   host = await startHost({ home, port: previousPort })
+  host.context.sandbox.authorizeLocal()
   host.context.llm.stream = scripted
   base = `http://127.0.0.1:${host.port}`
-  await page.reload({ waitUntil: 'load', timeout: 30000 })
+  await page.goto('about:blank')
+  await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
   await page.locator('.overview h1', { hasText: '2026 国赛初赛' }).waitFor({ timeout: 20000 })
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).waitFor({ timeout: 15000 })
   const afterRestartTheme = await page.evaluate(() => document.documentElement.dataset.theme)

@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // Verifies MCP stdio startup + tool registration + the skill tool without calling any LLM.
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,7 @@ const root = path.resolve(here, '..', '..')
 const home = process.env.VANGUARD_HOME || path.join(root, '.dev-home-mcp')
 process.env.DSH_HOME = home
 const context = createHostContext({ home })
+context.sandbox.authorizeLocal()
 
 try {
   await context.mcp.start()

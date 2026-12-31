@@ -199,7 +199,7 @@ try {
   }
   sandbox.sandboxStatus = () => fakeStatus
 
-  const statusResponse = await fetch(base + '/app/sandbox/status').then(r => r.json())
+  const statusResponse = await fetch(base + '/app/sandbox/status', { headers: { 'x-vanguard-token': host.token } }).then(r => r.json())
   assert(statusResponse.ok && statusResponse.isWindows && statusResponse.mode === 'local' && statusResponse.wsl.available === false, 'GET /app/sandbox/status response is wrong: ' + JSON.stringify(statusResponse))
 
   let enableCalled = false
@@ -207,7 +207,7 @@ try {
     enableCalled = true
     return { ok: true, started: true, requiresRestart: true, message: 'fake enable' }
   }
-  const enableResponse = await fetch(base + '/app/sandbox/enable-wsl', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
+  const enableResponse = await fetch(base + '/app/sandbox/enable-wsl', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
   assert(enableCalled && enableResponse.ok && enableResponse.started && enableResponse.requiresRestart, 'POST /app/sandbox/enable-wsl did not call installWsl2Support: ' + JSON.stringify(enableResponse))
 
   const importOptions = []
@@ -215,14 +215,14 @@ try {
     importOptions.push(options)
     return { ok: true, imported: true, mode: 'wsl', distro: 'vanguard-ctf-box' }
   }
-  const importResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
+  const importResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
   assert(importResponse.ok && importResponse.imported && importOptions.length === 1 && importOptions[0].force === true && importOptions[0].trigger === 'manual', 'POST /app/sandbox/import-bundled did not start the forced import: ' + JSON.stringify({ importResponse, importOptions }))
 
   let releaseImport
   const pendingImport = new Promise(resolve => { releaseImport = resolve })
   sandbox.sandboxStatus = () => ({ ...fakeStatus, import: { ...fakeStatus.import, inProgress: true, startedAt: new Date().toISOString() } })
   sandbox.ensureBundledWslImported = () => pendingImport
-  const startedResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  const startedResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' })
   const startedBody = await startedResponse.json()
   assert(startedResponse.status === 202 && startedBody.ok && startedBody.started, 'running import should return 202 started: ' + JSON.stringify({ status: startedResponse.status, startedBody }))
   releaseImport({ ok: true })

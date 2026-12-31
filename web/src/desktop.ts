@@ -27,7 +27,7 @@ export async function openLegacyWorkbench(): Promise<void> {
     await window.vanguardDesktop.openLegacyWorkbench()
     return
   }
-  window.open('/legacy', '_blank', 'noopener,noreferrer')
+  window.open(window.vanguardHttp.legacyLink(), '_blank', 'noopener,noreferrer')
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/markdown;charset=utf-8'): void {

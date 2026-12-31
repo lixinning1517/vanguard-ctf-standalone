@@ -13,6 +13,7 @@
     "build:web": "vite build --config vite.config.ts",
     "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
     "build": "npm run build:web",
+    "test:security": "node --test host/mock/security-test.mjs",
     "test:mcp": "node host/mock/mcp-skill-test.mjs",
     "test:workspaces": "node host/mock/workspace-api-test.mjs",
     "test:no-limit": "node host/mock/agent-no-step-limit-test.mjs",

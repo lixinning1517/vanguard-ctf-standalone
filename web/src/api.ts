@@ -18,7 +18,7 @@ async function request<T>(path: string, options: RequestInit & { timeoutMs?: num
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 30000)
   try {
-    const response = await fetch(path, {
+    const response = await window.vanguardHttp.request(path, {
       ...options,
       headers: {
         ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}),

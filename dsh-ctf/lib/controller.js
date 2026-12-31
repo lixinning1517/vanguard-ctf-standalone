@@ -3441,6 +3441,7 @@ export class CtfController {
   }
 
   async wakeSession(sessionId, text, sourceKind = 'agent') {
+    this.ctx.sandbox?.assertExecutionAllowed?.()
     const agent = await this.resolveAgent(sessionId)
     if (!agent) throw new Error('找不到对应的解题会话')
     await this.syncAgentModelBeforeWake(agent, sessionId)
@@ -3665,6 +3666,7 @@ export class CtfController {
    * snapshot on the challenge. Tool output is labeled as untrusted in the prompt.
    */
   async runAutoTriage(challenge, agent) {
+    this.ctx.sandbox?.assertExecutionAllowed?.()
     if (!challenge || challenge.autoTriage) return challenge?.autoTriage || null
     const attachments = Array.isArray(challenge.attachments) ? challenge.attachments : []
     if (!attachments.length) return null
@@ -3681,9 +3683,9 @@ export class CtfController {
     }
     const fileArg = toArg(hostFile)
     const outArg = toArg(path.join(challenge.absDir, '分析', 'unpack'))
-    let mcp
-    try { mcp = agent?._mcpClient?.() || this.ctx.mcp } catch { mcp = this.ctx.mcp }
-    if (!mcp) return null
+    // Never send a sandbox attachment to the host MCP if guest startup fails.
+    const mcp = sandboxed ? agent?._mcpClient?.() : this.ctx.mcp
+    if (!mcp || (sandboxed && mcp === this.ctx.mcp)) return null
     const run = async (name, args, timeoutMs) => {
       const startedAt = Date.now()
       try {
@@ -4102,6 +4104,8 @@ export class CtfController {
     tags = [],
     startImmediately = undefined,
   }) {
+    const shouldAutoStart = startImmediately !== undefined ? Boolean(startImmediately) : this.autoStartSolversEnabled()
+    if (shouldAutoStart) this.ctx.sandbox?.assertExecutionAllowed?.()
     const title = String(titleInput ?? '').replace(/\s+/g, ' ').trim()
     if (!title) throw new Error('请填写题目名称')
     if (title.length > 200) throw new Error('题目名称不能超过 200 个字符')
@@ -4141,7 +4145,6 @@ export class CtfController {
       filenames: attachmentRecords.map(r => r.file),
       attachmentPaths: attachAbsPaths,
     })
-    const shouldAutoStart = startImmediately !== undefined ? Boolean(startImmediately) : this.autoStartSolversEnabled()
     const challenge = {
       id: randomId('ch_'),
       category,
@@ -4310,6 +4313,7 @@ export class CtfController {
 
   pumpSolverQueue() {
     if (!this.state) return
+    try { this.ctx.sandbox?.assertExecutionAllowed?.() } catch { return }
     const cap = this.maxConcurrentAgents()
     const queued = Object.values(this.state.challenges ?? {})
       .filter(ch => ch.status === 'queued')
@@ -4574,6 +4578,7 @@ export class CtfController {
   }
 
   startChallenge(challengeId, { force = false } = {}) {
+    this.ctx.sandbox?.assertExecutionAllowed?.()
     this.assertInitialized()
     const ch = this.state?.challenges?.[String(challengeId ?? '').trim()]
     if (!ch) throw new Error('题目不存在')
@@ -4642,6 +4647,7 @@ export class CtfController {
   }
 
   async startAllChallenges() {
+    this.ctx.sandbox?.assertExecutionAllowed?.()
     this.assertInitialized()
     let timeoutHandle = null
     try {
@@ -4899,6 +4905,7 @@ export class CtfController {
   }
 
   async startChallengeSession(challengeId, options = {}) {
+    this.ctx.sandbox?.assertExecutionAllowed?.()
     const challenge = this.state?.challenges?.[challengeId]
     if (!challenge) throw new Error('题目不存在')
     const startToken = options?.startToken

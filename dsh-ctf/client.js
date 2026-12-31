@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
         fetchOptions.headers['content-type'] = 'application/json'
         fetchOptions.body = JSON.stringify(options.body)
       }
-      const response = await fetch(`${API_BASE}${endpoint}`, fetchOptions)
+      const response = await (window.vanguardHttp?.request || fetch)(`${API_BASE}${endpoint}`, fetchOptions)
       let json
       try {
         json = await response.json()
@@ -392,7 +392,7 @@ window.__ModuleLoader__.load({
     function connectEventStream() {
       if (sseDisposed || typeof EventSource !== 'function' || eventSource) return
       try {
-        const es = new EventSource(`${API_BASE}/events`)
+        const es = new (window.vanguardHttp?.Events || EventSource)(`${API_BASE}/events`)
         eventSource = es
         es.addEventListener('ready', (ev) => {
           sseConnected = true

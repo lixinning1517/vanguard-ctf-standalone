@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // Verifies the default solver turn has no step ceiling but still finishes on a final answer.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -10,6 +11,7 @@ fs.mkdirSync(workspaceDir, { recursive: true })
 delete process.env.DSH_HOME
 delete process.env.VANGUARD_MAX_STEPS
 const context = createHostContext({ home })
+context.sandbox.authorizeLocal()
 try {
   let calls = 0
   context.llm.stream = async function* () {

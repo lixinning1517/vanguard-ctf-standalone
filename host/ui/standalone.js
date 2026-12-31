@@ -23,7 +23,7 @@
       opts.headers['content-type'] = 'application/json'
       opts.body = JSON.stringify(payload)
     }
-    const res = await fetch(API + path, opts)
+    const res = await window.vanguardHttp.request(API + path, opts)
     let data
     try { data = await res.json() } catch { throw new Error('服务器返回非 JSON（HTTP ' + res.status + '）') }
     if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status))
@@ -36,7 +36,7 @@
       opts.headers['content-type'] = 'application/json'
       opts.body = JSON.stringify(payload)
     }
-    const res = await fetch(path, opts)
+    const res = await window.vanguardHttp.request(path, opts)
     let data
     try { data = await res.json() } catch { throw new Error('HTTP ' + res.status) }
     if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status))
@@ -625,6 +625,7 @@
 
     function Root() {
       const [snap, setSnap] = useState(null)
+      const [sandbox, setSandbox] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
       const [showWorkbench, setShowWorkbench] = useState(false)
@@ -638,6 +639,7 @@
       async function refresh() {
         try {
           const state = await call('/state')
+          setSandbox(await hostCall('/app/sandbox/status'))
           setSnap(state)
           setError('')
           return state
@@ -679,6 +681,14 @@
       return h('div', { className: 'vg-shell' },
         h('div', { className: 'topbar' },
           h('div', { className: 'brand' }, h('span', { className: 'dot' }), 'Vanguard CTF 解题工作台'),
+          sandbox?.mode === 'blocked' ? h('strong', { className: 'errline' }, '指定沙盒不可用，任务已阻止') : null,
+          sandbox?.mode === 'local' ? h('strong', { className: 'errline' },
+            '本地执行 · 非沙盒 · 可访问用户文件',
+            sandbox.localAuthorized ? '（已授权）' : h('button', { className: 'btn', onClick: () => {
+              if (window.confirm('仅限可信题目。允许本次运行中所有工作空间的命令和附件工具访问网络、读写当前用户文件？重启后授权失效。')) {
+                void act(() => hostCall('/app/sandbox/authorize-local', { acceptHostFileAccess: true }))
+              }
+            } }, '确认风险并允许本地执行')) : null,
           h('div', { className: 'stat' }, h('b', null, solvedCount), ' / ', challenges.length, ' 已解出'),
           snap.ctfImport && snap.ctfImport.phase && snap.ctfImport.phase !== 'idle'
             ? h('span', { className: 'stat' }, '平台导入：' + String(snap.ctfImport.phase))

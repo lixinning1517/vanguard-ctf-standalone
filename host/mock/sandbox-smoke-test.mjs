@@ -3,6 +3,7 @@
 // If Docker or the vanguard-ctf-box WSL2 distro is available, also verifies real
 // /work mount visibility, host-filesystem isolation, Python CTF dependencies and
 // a per-challenge MCP tool call. Without a backend the isolation part is skipped.
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -112,6 +113,11 @@ try {
   assert(!dockerJoined.includes('.ctf') && dockerArgs.filter(arg => arg === '-v').length === 2, 'Docker run mounted an unexpected host path')
   assert(dockerArgs.includes('--cap-drop') && dockerArgs.includes('--security-opt') && dockerArgs.includes('no-new-privileges'), 'Docker run missing isolation flags')
 
+  assert(!dockerJoined.includes('SYS_PTRACE') && !dockerJoined.includes('seccomp='), 'default Docker privileges too broad')
+  const debugArgs = dockerComposition.dockerRunArgs(challenge, { allowPtrace: true })
+  assert(debugArgs.includes('SYS_PTRACE') && !debugArgs.join(' ').includes('seccomp='), 'debug must keep default seccomp')
+  assert(debugArgs[debugArgs.indexOf('--name') + 1] !== dockerComposition.dockerRunArgs(challenge)[4], 'debug container cannot share a name')
+
   // 4) If a real backend is available, exercise actual isolation and per-challenge MCP.
   const requestedMode = String(process.env.VANGUARD_SANDBOX || 'auto').trim().toLowerCase()
   manager = new SandboxManager({ forkRoot, home, preferredMode: requestedMode })
@@ -127,6 +133,14 @@ try {
     assert(res.code === 0, 'sandbox bash failed: ' + res.stderr.slice(0, 400))
     assert(res.stdout.includes('/work') && res.stdout.includes('WORK_VISIBLE') && res.stdout.includes('ATTACH_VISIBLE'), 'expected files not visible in /work: ' + res.stdout.slice(0, 300))
     assert(fs.readFileSync(path.join(challenge, '分析', 'test.txt'), 'utf8').trim() === 'from-sandbox', 'sandbox -> host file bridge failed')
+    if (manager.describe().mode === 'docker') {
+      const container = manager.ensureDockerContainer(challenge, { allowNetwork: false })
+      const config = JSON.parse(execFileSync('docker', ['inspect', '--format', '{{json .HostConfig}}', container], { encoding: 'utf8' }))
+      assert(!(config.CapAdd || []).some(cap => /SYS_PTRACE/.test(cap)), 'Docker granted SYS_PTRACE')
+      assert(!(config.SecurityOpt || []).some(opt => /^seccomp/.test(opt)), 'Docker seccomp default overridden')
+      const policy = await manager.execBash(challenge, 'grep ^Seccomp: /proc/self/status', { allowNetwork: false })
+      assert(/Seccomp:\s+2/.test(policy.stdout), 'Docker kernel seccomp filtering is not active')
+    }
     const hidden = await manager.execBash(challenge, 'for p in /mnt/c /mnt/d ../.ctf/secrets; do ls "$p" >/dev/null 2>&1 && echo LEAK:$p || true; done; echo __ISOLATION_DONE__', { allowNetwork: false, timeoutMs: 30000 })
     assert(hidden.code === 0 && !hidden.stdout.includes('LEAK:'), 'host filesystem leaked into sandbox: ' + hidden.stdout.slice(0, 300))
     const net = await manager.execBash(challenge, 'curl -sS --max-time 5 http://1.1.1.1/ >/dev/null 2>&1 && echo NET_LEAK || echo NET_BLOCKED', { allowNetwork: false, timeoutMs: 30000 })

@@ -855,6 +855,7 @@ button:disabled {
   align-self: center;
 }
 
+.execution-warning,
 .sandbox-setup-banner {
   flex-shrink: 0;
   padding: 10px 14px 0;

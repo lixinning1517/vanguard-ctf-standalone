@@ -211,7 +211,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const sandboxPreparing = Boolean(
     sandboxStatus?.isWindows
     && sandboxStatus.setupRecommended
-    && sandboxStatus.mode === 'local'
+    && ['local', 'blocked'].includes(sandboxStatus.mode)
     && sandboxStatus.wsl?.available
     && sandboxStatus.bundledRootfs?.exists
     && !sandboxStatus.distroExists
@@ -235,7 +235,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const connect = () => {
       if (disposed) return
       source?.close()
-      source = new EventSource('/host/events')
+      source = new window.vanguardHttp.Events('/host/events')
       source.addEventListener('ready', () => {
         setSseConnected(true)
         setSyncEpoch(value => value + 1)

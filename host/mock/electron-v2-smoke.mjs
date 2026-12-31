@@ -16,14 +16,14 @@ const workspaceRoot = path.join(os.tmpdir(), 'vanguard-electron2-ws-' + Date.now
 const env = {
   ...process.env,
   VANGUARD_HOME: home,
-  DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY || 'electron-test-placeholder-key',
+  DEEPSEEK_API_KEY: 'electron-test-placeholder-key',
 }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.VANGUARD_PYTHON
 if (process.env.VANGUARD_TEST_MIN_PATH === '1') env.PATH = 'C:\\Windows\\System32;C:\\Windows'
 const packagedExe = process.env.VANGUARD_ELECTRON_EXE || ''
 const app = await electron.launch({
-  executablePath: packagedExe || path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe'),
+  executablePath: packagedExe || process.env.VANGUARD_DEV_ELECTRON || require('electron'),
   args: packagedExe ? [] : [path.join(root, 'host', 'electron', 'main.mjs')],
   cwd: packagedExe ? path.dirname(packagedExe) : root,
   env,
@@ -79,6 +79,7 @@ try {
   await legacyPage.waitForLoadState('domcontentloaded', { timeout: 30000 })
   if (!legacyPage.url().endsWith('/legacy')) throw new Error('legacy window loaded wrong URL: ' + legacyPage.url())
   await legacyPage.getByText('Vanguard CTF 解题工作台', { exact: false }).first().waitFor({ timeout: 20000 })
+  await legacyPage.getByText('DesktopChallenge', { exact: true }).first().waitFor({ timeout: 10000 })
   console.log('LEGACY_URL', legacyPage.url())
 
   console.log('DESKTOP_SCREENSHOT', out)

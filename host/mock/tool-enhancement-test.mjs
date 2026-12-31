@@ -120,11 +120,12 @@ try {
   // --- real host with fake LLM ---------------------------------------------
   fs.mkdirSync(home, { recursive: true })
   host = await startHost({ home, port: 0 })
+  host.context.sandbox.authorizeLocal()
   const base = 'http://127.0.0.1:' + host.port
   async function call(pathname, options = {}) {
     const response = await fetch(base + pathname, {
       method: options.method || 'GET',
-      headers: options.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     })
     return await response.json()

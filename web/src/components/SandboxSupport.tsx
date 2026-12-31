@@ -1,4 +1,5 @@
 import { Download, Zap } from 'lucide-react'
+import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
 import { Alert, Button, Spinner } from './ui'
 
@@ -49,6 +50,34 @@ function ImportBundledButton({ busy, retry, onImport }: { busy: boolean; retry?:
 
 /** Compact global banner shown above the workspace when one-time setup is needed. */
 export function SandboxSupportBanner() {
+  const { sandboxStatus: status, refreshSandboxStatus, notify } = useApp()
+  if (!status || !['blocked', 'local'].includes(status.mode)) return null
+  async function authorize() {
+    if (!window.confirm('允许本次运行中的所有工作空间使用本机权限？命令和附件工具可读取、修改当前用户的文件并访问网络。仅限可信题目。重启应用后授权失效。')) return
+    try {
+      await api.post('/app/sandbox/authorize-local', { acceptHostFileAccess: true })
+      await refreshSandboxStatus()
+    } catch (error) { notify('error', errorMessage(error)) }
+  }
+  return (
+    <>
+      <div className="execution-warning">
+        <Alert kind="warning">
+          {status.mode === 'blocked'
+            ? <strong>任务已阻止 · {reasonLabel(status.reason || '')}。请修复沙盒配置后重启应用。</strong>
+            : <>
+              <strong>本地执行 · 非沙盒</strong>　命令可访问当前用户的文件。
+              {status.localAuthorized ? '本次运行已授权，仅处理可信题目。' :
+                <Button size="sm" onClick={() => { void authorize() }}>确认风险并允许本地执行</Button>}
+            </>}
+        </Alert>
+      </div>
+      <SetupBanner />
+    </>
+  )
+}
+
+function SetupBanner() {
   const {
     sandboxStatus: status, sandboxBusy, wslInstallStarted, enableWslSupport, importBundledSandbox,
   } = useApp()
@@ -123,6 +152,7 @@ export function SandboxSettingsSection() {
     ? `Docker 沙盒（${status.image || 'vanguard-ctf-sandbox'}）`
     : status.mode === 'wsl'
       ? `WSL2 沙盒（${status.distro}）`
+      : status.mode === 'blocked' ? '任务已阻止 · ' + reasonLabel(status.reason || '')
       : `本地执行（未启用沙盒）${status.reason ? ` · ${reasonLabel(status.reason)}` : ''}`
 
   return (
@@ -154,7 +184,7 @@ export function SandboxSettingsSection() {
             ) : null}
           </>
         ) : (
-          <div><dt>WSL2</dt><dd>仅 Windows 支持内置 WSL2 沙盒；当前使用 {status.mode === 'docker' ? 'Docker' : '本地执行'}。</dd></div>
+          <div><dt>WSL2</dt><dd>仅 Windows 支持内置 WSL2 沙盒。</dd></div>
         )}
       </dl>
 
@@ -184,7 +214,7 @@ export function SandboxSettingsSection() {
         <div className="sandbox-setup-message">检测到可用的 WSL2 内核与离线 rootfs，但当前沙盒模式由环境变量控制。</div>
       ) : null}
       {status.isWindows && status.wsl.available && !status.bundledRootfs.exists ? (
-        <div className="sandbox-setup-message">当前安装包未内置离线 rootfs；Docker 沙盒或本地 Python 回退仍然可用。</div>
+        <div className="sandbox-setup-message">当前安装包未内置离线 rootfs；请检查沙盒配置。</div>
       ) : null}
     </section>
   )

@@ -11,11 +11,22 @@ function resolveHostPath(root, relative, allowRoot = false) {
   // Challenge prompts sometimes contain absolute paths inside the workspace.
   // Keep allowing those, while rejecting paths that escape the workspace.
   const full = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(normalizedRoot, rel)
-  const prefix = normalizedRoot.endsWith(path.sep) ? normalizedRoot : normalizedRoot + path.sep
-  if (full !== normalizedRoot && !full.toLowerCase().startsWith(prefix.toLowerCase())) {
+  const suffix = path.relative(normalizedRoot, full)
+  if (path.isAbsolute(suffix) || suffix === '..' || suffix.startsWith('..' + path.sep)) {
     throw new Error('路径超出了工作目录')
   }
-  if (!allowRoot && full === normalizedRoot) throw new Error('请指定文件路径')
+  if (!allowRoot && !suffix) throw new Error('请指定文件路径')
+  // Check each existing component, including dangling links and Windows junctions.
+  // Checking realpath on the final file alone misses writes to a new child.
+  let current = normalizedRoot
+  for (const part of ['', ...suffix.split(path.sep).filter(Boolean)]) {
+    current = path.join(current, part)
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false })
+    if (!stat) break
+    if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1)) {
+      throw new Error('禁止通过链接访问工作目录文件')
+    }
+  }
   return full
 }
 

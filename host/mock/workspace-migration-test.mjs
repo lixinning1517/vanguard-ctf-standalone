@@ -25,7 +25,7 @@ try {
   // Simulate a pre-0.2 data directory: only the old pointer + root state exist.
   fs.rmSync(path.join(home, 'app-workspaces.json'), { force: true })
   host = await startHost({ home, port: 0 })
-  const list = await (await fetch(`http://127.0.0.1:${host.port}/host/workspaces`)).json()
+  const list = await (await fetch(`http://127.0.0.1:${host.port}/host/workspaces`, { headers: { 'x-vanguard-token': host.token } })).json()
   if (!list.ok || list.workspaces.length !== 1 || list.activeId !== list.workspaces[0].id) throw new Error('legacy root was not registered as the active workspace')
   if (fs.realpathSync.native(list.workspaces[0].root).toLowerCase() !== fs.realpathSync.native(root).toLowerCase()) throw new Error('legacy workspace root mismatch')
   if (list.workspaces[0].name !== path.basename(root)) throw new Error('legacy workspace name should default to directory name')
@@ -35,7 +35,7 @@ try {
   // Corrupted product registry: keep a backup and recover the legacy root instead of crashing.
   fs.writeFileSync(path.join(home, 'app-workspaces.json'), '{ this is not json', 'utf8')
   host = await startHost({ home, port: 0 })
-  const recovered = await (await fetch(`http://127.0.0.1:${host.port}/host/workspaces`)).json()
+  const recovered = await (await fetch(`http://127.0.0.1:${host.port}/host/workspaces`, { headers: { 'x-vanguard-token': host.token } })).json()
   if (!recovered.workspaces.length) throw new Error('corrupted registry did not recover the legacy workspace')
   if (!recovered.recoveryWarning.includes('无法读取')) throw new Error('recovery warning was not reported')
   const backup = fs.readdirSync(home).find(name => name.startsWith('app-workspaces.json.corrupt-'))

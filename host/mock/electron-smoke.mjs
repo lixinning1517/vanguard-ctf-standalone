@@ -38,7 +38,7 @@ try {
   await page.screenshot({ path: out, fullPage: false })
   const health = await page.evaluate(async () => {
     try {
-      const response = await fetch('/health')
+      const response = await window.vanguardHttp.request('/health')
       return await response.json()
     } catch (error) {
       return { ok: false, error: String(error) }

@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // Browser test for run controls, candidate confirmation, challenge archive, and workspace deletion.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,8 +14,9 @@ const root = path.join(os.tmpdir(), 'vanguard-ui2-controls-root-' + Date.now())
 const rootDelete = path.join(os.tmpdir(), 'vanguard-ui2-delete-root-' + Date.now())
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-process.env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || 'ui-test-placeholder-key'
+process.env.DEEPSEEK_API_KEY = 'ui-test-placeholder-key'
 let host = await startHost({ home, port: 0 })
+host.context.sandbox.authorizeLocal()
 host.context.llm.stream = async function* (_selection, payload) {
   const messages = payload.messages || []
   const last = messages[messages.length - 1]
@@ -39,7 +41,7 @@ const base = `http://127.0.0.1:${host.port}`
 async function call(pathname, options = {}) {
   const response = await fetch(base + pathname, {
     method: options.method || 'GET',
-    headers: options.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   })
   const data = await response.json()
@@ -78,7 +80,7 @@ try {
   controller.emitEvent('state_changed', { reason: 'test_candidate_fixture', challengeId: candidateState.id })
 
   await sleep(250)
-  await page.goto(base + '/', { waitUntil: 'load', timeout: 30000 })
+  await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
   await page.locator('.overview h1', { hasText: '运行控制测试' }).waitFor({ timeout: 20000 })
 
   // Running task state and pause.

@@ -16,14 +16,23 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: {
-      '/host': 'http://127.0.0.1:17333',
-      '/ctf-plugin': 'http://127.0.0.1:17333',
-      '/health': 'http://127.0.0.1:17333',
-      '/legacy': 'http://127.0.0.1:17333',
-      '/ui/app': 'http://127.0.0.1:17333',
+      '^/(host/|app/|ctf-plugin/|health$|legacy|ui/[^/]+[.]js$)': {
+        target: 'http://127.0.0.1:17333',
+        changeOrigin: true,
+        configure(proxy) {
+          proxy.on('proxyReq', (outgoing, req) => {
+            // Rewrite only our exact development origin, never a foreign one.
+            const dev = 'http://127.0.0.1:5173'
+            const host = 'http://127.0.0.1:17333'
+            if (req.headers.origin === dev) outgoing.setHeader('origin', host)
+            if (req.headers.referer?.startsWith(dev + '/')) outgoing.setHeader('referer', host + '/')
+          })
+        },
+      },
     },
   },
 })

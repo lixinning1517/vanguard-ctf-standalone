@@ -1,3 +1,4 @@
+import { toolEnvironment } from './tool-env.mjs'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -116,14 +117,14 @@ function runCommand(command, cwd, timeoutMs, signal, shell) {
       args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded]
     } else {
       file = process.platform === 'win32' ? 'cmd.exe' : '/bin/bash'
-      args = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-lc', command]
+      args = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['--noprofile', '--norc', '-c', command]
     }
     let child
     try {
       child = spawn(file, args, {
         cwd,
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+        env: toolEnvironment(),
         stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (error) {
@@ -308,6 +309,7 @@ export class Agent {
 
   followup(message) {
     if (!message) return
+    this.host.sandbox.assertExecutionAllowed()
     this._queue.push(message)
     if (!this._running) {
       this._running = true
@@ -695,7 +697,9 @@ export class Agent {
    * MCP process inside the same sandbox namespace as bash when sandboxing is on. */
   _mcpClient() {
     const sandbox = this.host.sandbox
-    if (!this._sandboxActive() || !sandbox) return this.host.mcp
+    sandbox.assertExecutionAllowed()
+    if (sandbox.info.mode === 'local') return this.host.mcp
+    if (!this._sandboxActive()) throw new Error('当前会话没有独立沙盒，禁止调用宿主 MCP')
     const root = this._workspacePath()
     const allowNetwork = this._allowNetwork()
     const key = root.toLowerCase() + '|' + (allowNetwork ? 'net' : 'off')
@@ -756,6 +760,7 @@ export class Agent {
     const base = this.host.envSummary?.() || '（启动环境探测尚未完成；以工具实际返回为准）'
     return [
       base,
+      '- 当前为非沙盒执行。命令拥有宿主用户权限，不得读取工作目录外的文件或任何凭据。',
       '- 本地 bash 由 Windows PowerShell 5.1 包装执行：不支持 `&&`，请用 `;` 或把多行逻辑写入 `分析/*.py` 后运行；不要给外部系统 Python 加 `-I`（会屏蔽用户级 site-packages）。',
       ...(this._allowNetwork() ? [] : ['- 当前离线静态题已禁用 web_fetch，工具清单中不提供该工具，宿主也会拒绝直接调用；不要通过 bash 绕过。']),
     ].join('\n')
@@ -826,6 +831,9 @@ export class Agent {
   }
 
   async _executeTool(name, args, rawArgs) {
+    try { this.host.sandbox.assertExecutionAllowed() } catch (error) {
+      return '工具执行失败：' + error.message
+    }
     const blocked = this._guardResult(name, args, rawArgs)
     if (blocked) return blocked
     const registered = this._registered.get(name)
@@ -844,6 +852,9 @@ export class Agent {
         let timeout = Number(args?.timeout_seconds ?? 120)
         if (!Number.isFinite(timeout)) timeout = 120
         timeout = Math.min(900, Math.max(1, Math.floor(timeout)))
+        if (!this._sandboxActive() && this.host.sandbox?.info.mode !== 'local') {
+          throw new Error('当前会话没有独立沙盒，禁止调用宿主命令')
+        }
         const res = this._sandboxActive()
           ? await this.host.sandbox.execBash(root, command, {
             timeoutMs: timeout * 1000,
@@ -881,7 +892,7 @@ export class Agent {
         const lines = entries.slice(0, 500).map(entry => {
           if (entry.isDirectory()) return `[目录] ${entry.name}`
           try {
-            const size = fs.statSync(path.join(target, entry.name)).size
+            const size = fs.lstatSync(path.join(target, entry.name)).size
             return `[文件] ${entry.name} (${size} bytes)`
           } catch {
             return `[文件] ${entry.name}`

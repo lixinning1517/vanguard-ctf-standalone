@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // Verifies that solver conversations (history, model, budget counters) survive a host restart.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -18,6 +19,7 @@ function fakeStream(reply, usageTokens) {
 
 try {
   let context = createHostContext({ home })
+  context.sandbox.authorizeLocal()
   const workspace = context.workspaceRegistry.create(path.join(home, 'ws'), 'test')
   context.llm.stream = fakeStream('PERSIST_OK', 50)
   const created = await context.sessionController.create({ sessionId: 'persist-session', workspaceId: workspace.id })
@@ -32,6 +34,7 @@ try {
   context.contextDispose()
 
   context = createHostContext({ home })
+  context.sandbox.authorizeLocal()
   const restored = context.agents.get('persist-session')
   if (!restored) throw new Error('session was not restored')
   console.log('restored:', JSON.stringify({ history: restored._history.length, modelCalls: restored._modelCalls, tokens: restored._totalTokens, workspace: Boolean(context.workspaceRegistry.get(restored.workspaceId)) }))

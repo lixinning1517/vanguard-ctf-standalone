@@ -1,3 +1,4 @@
+import { toolEnvironment } from './tool-env.mjs'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -50,7 +51,7 @@ export class McpClient {
         cwd: this.cwd || (this.script ? path.dirname(this.script) : undefined),
         env: custom
           ? { ...process.env, ...(this.customEnv || {}) }
-          : { ...process.env, DSH_HOME: this.home, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+          : { ...toolEnvironment(), DSH_HOME: this.home },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })

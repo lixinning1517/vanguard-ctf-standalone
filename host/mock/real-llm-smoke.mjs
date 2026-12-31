@@ -22,7 +22,7 @@ try {
   async function call(pathname, body) {
     const response = await fetch(base + pathname, {
       method: body ? 'POST' : 'GET',
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     })
     const data = await response.json()

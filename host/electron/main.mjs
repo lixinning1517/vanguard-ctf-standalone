@@ -38,6 +38,13 @@ async function boot() {
   const port = process.env.VANGUARD_PORT ? Number(process.env.VANGUARD_PORT) : 0
   host = await startHost({ port })
   Menu.setApplicationMenu(null)
+  ipcMain.handle('vanguard:access', event => {
+    const frame = event.senderFrame
+    const trusted = host && frame && frame === event.sender.mainFrame
+      && (event.sender === win?.webContents || event.sender === legacyWin?.webContents)
+      && new URL(frame.url).origin === 'http://127.0.0.1:' + host.port
+    return trusted ? host.token : ''
+  })
   ipcMain.handle('vanguard:select-directory', async () => {
     const result = await dialog.showOpenDialog(win, {
       title: '选择本地工作目录',
@@ -67,6 +74,7 @@ async function boot() {
       title: 'Vanguard CTF 高级工作台',
       autoHideMenuBar: true,
       webPreferences: {
+        preload: path.join(here, 'preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,

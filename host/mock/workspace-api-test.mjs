@@ -1,3 +1,4 @@
+process.env.VANGUARD_SANDBOX = 'local'
 // End-to-end host API test for product workspaces, per-challenge sessions, SSE and persistence.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -21,7 +22,7 @@ function fakeStream({ reply = 'FAKE_REPLY', delayMs = 0 }) {
 function sseProbe(port) {
   return new Promise((resolve, reject) => {
     const events = []
-    const req = http.get(`http://127.0.0.1:${port}/host/events`, { headers: { accept: 'text/event-stream' } }, res => {
+    const req = http.get(`http://127.0.0.1:${port}/host/events`, { headers: { accept: 'text/event-stream', 'x-vanguard-token': host.token } }, res => {
       let buffer = ''
       res.setEncoding('utf8')
       res.on('data', chunk => {
@@ -48,13 +49,14 @@ let host = null
 try {
   fs.mkdirSync(home, { recursive: true })
   host = await startHost({ home, port: 0 })
+  host.context.sandbox.authorizeLocal()
   const base = `http://127.0.0.1:${host.port}`
   host.context.llm.stream = fakeStream({ reply: 'FAKE_REPLY', delayMs: 700 })
 
   async function call(pathname, options = {}) {
     const response = await fetch(base + pathname, {
       method: options.method || 'GET',
-      headers: options.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     })
     const data = await response.json()
@@ -128,11 +130,12 @@ try {
   // Restart the host: last active workspace, challenges and session history must be restored.
   await host.close()
   host = await startHost({ home, port: 0 })
+  host.context.sandbox.authorizeLocal()
   const base2 = `http://127.0.0.1:${host.port}`
   const call2 = async (pathname, options = {}) => {
     const response = await fetch(base2 + pathname, {
       method: options.method || 'GET',
-      headers: options.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     })
     return { status: response.status, data: await response.json() }

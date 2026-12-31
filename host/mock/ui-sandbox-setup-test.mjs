@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import { startHost } from '../server.mjs'
 
 process.env.VANGUARD_SANDBOX = 'local'
-process.env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY || 'ui-test-placeholder-key'
+process.env.DEEPSEEK_API_KEY = 'ui-test-placeholder-key'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core')
@@ -56,7 +56,7 @@ try {
   async function call(pathname, options = {}) {
     const response = await fetch(base + pathname, {
       method: options.method || 'GET',
-      headers: options.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     })
     return await response.json()
@@ -69,7 +69,7 @@ try {
   const errors = []
   page.on('console', message => { if (message.type() === 'error') errors.push(`${message.text()} @ ${message.location().url || 'unknown'}`) })
   page.on('pageerror', error => errors.push('pageerror: ' + error.message))
-  await page.goto(base + '/', { waitUntil: 'load', timeout: 30000 })
+  await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
 
   const banner = page.locator('.sandbox-setup-banner')
   await banner.waitFor({ timeout: 15000 })

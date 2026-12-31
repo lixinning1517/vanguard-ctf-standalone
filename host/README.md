@@ -18,7 +18,7 @@
 - 独立会话工作目录通过兼容服务 `workingDirectory` 绑定并按 Agent 持久化；时间线、流式事件、输入/输出 Token、活跃时长、题目活动摘要和会话模型都来自真实运行数据。
 - 工作空间切换采用安全策略：有运行中/启动中任务时拒绝切换并保持任务运行；不跨工作空间并发执行。删除工作空间时可选择只移除应用记录，或输入名称确认后删除 Vanguard 受管目录（不删除工作空间根目录）。
 - 从 0.2.1 起，解题 Agent **默认没有每轮步数上限**：不再在 80 次模型调用后自动结束本轮；只有模型自行结束、用户暂停/停止或模型异常时才停下。仅在显式设置 `VANGUARD_MAX_STEPS` 时启用测试用途的步数护栏。
-- 从 0.3.0 起提供工具使用增强与可选 Linux 执行沙盒，见下文；未启用沙盒时行为与 0.2.x 的本地执行完全兼容。
+- 从 0.3.0 起提供工具使用增强与可选 Linux 执行沙盒，见下文；本分支的本地执行需要单独授权，详见下方运行说明。
 - 从 0.3.1 起增加沙盒资源回收、`web_fetch` 代码级网络策略和自动解包后的路由/提示刷新，见下文「0.3.1 边界修复」。
 - 从 0.4.0 起支持离线内置 WSL2 rootfs、首次启动自动静默导入和一键启用 Windows 内置 WSL2；免 Docker 开箱即用，见下文「0.4.0 免 Docker 离线沙盒」。
 - 详细设计、API、迁移说明、已知边界与完整截图见 [docs/UI_V2.md](../docs/UI_V2.md)。
@@ -72,10 +72,12 @@ $env:DEEPSEEK_API_KEY = '...'
 # 或 $env:ZHIPU_API_KEY = '...'
 
 # 2) 启动宿主（数据目录默认 ~/.vanguard-ctf，可用 VANGUARD_HOME 覆盖）
-node host/main.mjs            # http://127.0.0.1:17333
+node host/main.mjs            # 使用终端显示的完整工作台链接
 ```
 
-宿主把 `DSH_HOME` 指向自己的数据目录，不会读写真实 DSH 的数据。
+宿主把 `DSH_HOME` 指向自己的数据目录。Electron 自动获取令牌。浏览器请打开本次启动打印的完整链接，包含 `#access=` 和随机令牌。链接等同于本机控制权限，不要转发、截图或上传启动日志。重启后需使用新链接。开发服务器 `npm run dev:web` 使用 `http://127.0.0.1:5173/ui/app/` 和相同的片段，代理到默认宿主端口 17333。
+
+本地模式需要在顶部确认风险，授权仅限本次宿主进程的全部工作空间。命令仍有当前用户的文件和网络权限。当前 `providers.json` 存有密钥时不允许本地执行，授权期间也禁止写入新密钥。保留已存密钥时请使用沙盒。更改模型服务地址会解除旧密钥和环境变量绑定。详见[安全说明](../docs/V0.4.1_SECURITY_REVIEW.md)。
 
 ## 本地 mock 平台
 
@@ -89,12 +91,13 @@ node host/mock/ctfd-server.mjs 18080
 
 ```powershell
 $base = 'http://127.0.0.1:17333/ctf-plugin/api'
+$headers = @{ 'X-Vanguard-Token' = (Read-Host '输入本次链接中 #access= 后面的令牌') }
 $root = 'C:\temp\ctf-root'   # 请用 ASCII 路径，避免 PS 5.1 非 UTF-8 请求体问题
 
-Invoke-RestMethod -Method Post -Uri "$base/init" -ContentType 'application/json' `
+Invoke-RestMethod -Method Post -Headers $headers -Uri "$base/init" -ContentType 'application/json' `
   -Body (@{ root = $root } | ConvertTo-Json)
 
-Invoke-RestMethod -Method Post -Uri "$base/challenge/import/start" -ContentType 'application/json' `
+Invoke-RestMethod -Method Post -Headers $headers -Uri "$base/challenge/import/start" -ContentType 'application/json' `
   -Body (@{
     url='http://127.0.0.1:18080'; authType='token'; account='mock-player'; token='mock-token';
     saveToVault=$false; autoDownloadAttachments=$true;
@@ -102,11 +105,11 @@ Invoke-RestMethod -Method Post -Uri "$base/challenge/import/start" -ContentType 
   } | ConvertTo-Json)
 ```
 
-然后轮询 `GET $base/state` 查看 `ctfImport` 与 `challenges`。
+然后用相同的请求头轮询 `GET $base/state` 查看 `ctfImport` 与 `challenges`。
 
 ## 界面
 
-打开 `http://127.0.0.1:17333/` 是卡片网格主界面（`host/ui/`）：
+从主界面侧栏打开「高级工作台」即可进入旧版卡片网格界面（`/legacy`）。
 
 - 顶栏：已解数量、平台导入状态、`导入平台`、`一键开始`、`停止全部`、`原工作台` 抽屉。
 - 题目卡片：分类、状态、分值、耗时、当前模型、Flag、`开始/继续/停止`、`对话`、`WP`。
@@ -171,7 +174,7 @@ PolarCTF（https://www.polarctf.com）是 CTFd 风格的自研 SPA 平台，登�
 
 ## 应用内模型配置（新版左侧栏「模型设置」/ 旧版顶栏「设置」）
 
-- 模型：选择默认供应商与默认模型；为 DeepSeek / 智谱填写 API Key（已配置的 Key 不会在接口中回显，留空保持原值）；保存后写入 `<VANGUARD_HOME>/providers.json`。
+- 模型：选择默认供应商与默认模型；为 DeepSeek / 智谱填写 API Key（接口不回显已配置的 Key，地址不变且未清除时留空保持原值）；保存后写入 `<VANGUARD_HOME>/providers.json`。
 - 测试连接：`/host/settings/model/test` 发一条 maxTokens=16 的探活请求，返回预览与延迟。
 - 相关接口：`GET /host/settings`、`POST /host/settings/model`、`POST /host/settings/model/test`。
 - 已验证：设置弹窗渲染正常，0 控制台错误。

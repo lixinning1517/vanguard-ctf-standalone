@@ -61,10 +61,16 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
         providers: data.providers.map(item => ({
           id: item.id,
           baseURL: baseURLs[item.id]?.trim() || item.baseURL,
+          confirmPreviousBaseURL: item.baseURL,
           ...(keys[item.id]?.trim() ? { apiKey: keys[item.id].trim() } : {}),
           ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
         })),
         default: { provider: providerId, model: modelId },
+      }
+      const changed = payload.providers.filter(item => item.baseURL !== item.confirmPreviousBaseURL)
+      if (changed.length) {
+        const changes = changed.map(item => item.id + '  ' + item.confirmPreviousBaseURL + ' → ' + item.baseURL).join('\n')
+        if (!window.confirm('确认更改模型服务地址？\n' + changes + '\n旧密钥和环境变量绑定将移除。新填写的密钥及题目内容会发送到新地址。')) return
       }
       const result = await api.saveModelSettings(payload)
       setData(result.model)
@@ -210,7 +216,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               )
             })}
           </div>
-          <Alert kind="info">修改 API Key 或 Base URL 后，测试连接会立即使用当前输入；点击「保存模型配置」后才会持久化。新建或继续任务会使用保存后的默认模型，已有会话的模型选择保持不变。</Alert>
+          <Alert kind="info">测试连接使用已保存的配置。更改 Base URL 会解除旧密钥和环境变量绑定，请确认新地址可信。</Alert>
         </div>
       )}
     </Modal>

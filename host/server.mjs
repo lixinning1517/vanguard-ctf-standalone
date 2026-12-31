@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { createHttpSecurity } from './http-security.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -31,6 +32,7 @@ export async function startHost(options = {}) {
   // The standalone host redirects that to its own data directory so it never touches a real DSH install.
   process.env.DSH_HOME = home
 
+  const security = createHttpSecurity()
   const requestedPort = options.port !== undefined
     ? Number(options.port)
     : Number(process.env.VANGUARD_PORT || 17333)
@@ -119,6 +121,7 @@ export async function startHost(options = {}) {
     return candidates.find(candidate => fs.existsSync(candidate)) || candidates[0]
   }
   const uiFiles = new Map([
+    ['/ui/security.js', path.join(here, 'ui', 'security.js')],
     ['/ui/react.js', resolveUiAsset('react', path.join('umd', 'react.production.min.js'))],
     ['/ui/react-dom.js', resolveUiAsset('react-dom', path.join('umd', 'react-dom.production.min.js'))],
     ['/ui/client.js', path.join(forkRoot, 'dsh-ctf', 'client.js')],
@@ -430,6 +433,24 @@ export async function startHost(options = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      const denied = security.check(req, url)
+      if (denied) {
+        json(res, denied, { ok: false, error: denied === 401 ? '授权失效，请使用本次启动的工作台链接重新打开。' : '拒绝不受信任的请求或格式' })
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/app/sandbox/authorize-local') {
+        const body = await readBody(req)
+        if (body.acceptHostFileAccess !== true) {
+          json(res, 403, { ok: false, code: 'local_consent_required', error: '需要确认宿主文件访问风险' })
+          return
+        }
+        context.sandbox.authorizeLocal()
+        json(res, 200, { ok: true })
+        return
+      }
       if (req.method === 'GET' && url.pathname === '/host/events') {
         if (sseClients.size >= 32) {
           const oldest = sseClients.values().next().value
@@ -522,6 +543,7 @@ export async function startHost(options = {}) {
       }
       if (req.method === 'POST' && url.pathname === '/host/session/send') {
         const body = await readBody(req)
+        context.sandbox.assertExecutionAllowed()
         const sessionId = String(body.sessionId || '')
         const text = String(body.text || '').trim()
         if (!sessionId || !text) { json(res, 400, { ok: false, error: '缺少 sessionId 或 text' }); return }
@@ -581,7 +603,7 @@ export async function startHost(options = {}) {
           const result = await importPolar(body)
           json(res, 200, result)
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -593,13 +615,33 @@ export async function startHost(options = {}) {
         try {
           const body = await readBody(req)
           const llm = context.llm
+          // Validate the entire edit before changing the live provider or saving it.
+          const next = structuredClone(llm.config)
+          const changed = []
           const providers = Array.isArray(body.providers) ? body.providers : []
           for (const item of providers) {
             if (!item || typeof item.id !== 'string') continue
-            const target = llm.provider(item.id)
+            const target = next.providers.find(p => p.id === item.id)
             if (!target) continue
-            if (typeof item.baseURL === 'string' && item.baseURL.trim()) target.baseURL = item.baseURL.trim()
-            if (typeof item.apiKey === 'string' && item.apiKey.trim()) target.apiKey = item.apiKey.trim()
+            const address = typeof item.baseURL === 'string' && item.baseURL.trim()
+            if (address && address !== target.baseURL) {
+              if (item.confirmPreviousBaseURL !== target.baseURL) {
+                json(res, 409, { ok: false, code: 'confirm_base_url', error: '请核对并确认模型地址变更。' })
+                return
+              }
+              const url = new URL(address)
+              if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+                throw new Error('模型地址必须为不含凭据、查询参数和片段的 HTTP(S) 地址')
+              }
+              changed.push({ id: target.id, origin: url.origin })
+              target.baseURL = address
+              target.apiKey = ''
+              target.apiKeyEnv = ''
+            }
+            if (typeof item.apiKey === 'string' && item.apiKey.trim()) {
+              if (context.sandbox.localAuthorized) throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。请重启后在沙盒模式下保存。')
+              target.apiKey = item.apiKey.trim()
+            }
             if (item.clearKey === true) target.apiKey = ''
             if (Array.isArray(item.models)) {
               const models = item.models
@@ -613,12 +655,24 @@ export async function startHost(options = {}) {
           if (body.default && typeof body.default === 'object') {
             const provider = String(body.default.provider || '').trim()
             const model = String(body.default.model || '').trim()
-            if (provider && model) await llm.saveSelection({ provider, model })
+            if (provider && model) {
+              if (!next.providers.find(p => p.id === provider)?.models.some(m => m.id === model)) {
+                throw new Error('所选供应商或模型不可用')
+              }
+              next.default = { provider, model }
+            }
           }
-          saveConfig(home, llm.config)
+          saveConfig(home, next)
+          llm.config = next
+          llm.defaultSelection = { ...next.default }
+          if (changed.length) {
+            try {
+              fs.appendFileSync(path.join(logDir, 'provider-changes.jsonl'), JSON.stringify({ at: new Date().toISOString(), changed }) + '\n')
+            } catch { console.warn('[host] 模型地址变更记录写入失败') }
+          }
           json(res, 200, { ok: true, model: maskedModelSettings() })
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -666,7 +720,7 @@ export async function startHost(options = {}) {
           await controller.startChallenge(challengeId, { force: false })
           json(res, 200, { ok: true })
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -676,7 +730,7 @@ export async function startHost(options = {}) {
           await controller.startAllChallenges()
           json(res, 200, { ok: true })
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -685,6 +739,7 @@ export async function startHost(options = {}) {
           const body = await readBody(req, 320 * 1024 * 1024)
           const controller = context.controller
           if (!controller || !controller.initialized()) throw new Error('CTF 模式尚未初始化')
+          if (body.startImmediately === true) context.sandbox.assertExecutionAllowed()
           const before = new Set(Object.keys(controller.state.challenges || {}))
           const remoteText = String(body.remoteText || '').trim()
           const title = String(body.title || '').trim() || '未命名题目'
@@ -707,7 +762,7 @@ export async function startHost(options = {}) {
           if (body.startImmediately === true) await controller.startChallenge(challengeId, { force: false })
           json(res, 200, { ok: true, challengeId })
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -734,7 +789,7 @@ export async function startHost(options = {}) {
           }
           json(res, 200, { ok: true })
         } catch (error) {
-          json(res, 400, { ok: false, error: error?.message || String(error) })
+          json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
         }
         return
       }
@@ -746,6 +801,7 @@ export async function startHost(options = {}) {
       }
       json(res, 404, { ok: false, error: 'Not found' })
     } catch (error) {
+      if (error.statusCode) return json(res, error.statusCode, { ok: false, code: error.code, error: error.message })
       console.error('[host] request failed:', error)
       json(res, 500, { ok: false, error: error?.message ?? String(error) })
     }
@@ -802,6 +858,7 @@ export async function startHost(options = {}) {
 
   return {
     server,
+    token: security.token,
     context,
     home,
     port,
@@ -816,7 +873,13 @@ export async function startHost(options = {}) {
       sseClients.clear()
       try { context.contextDispose() } catch { /* ignore */ }
       try { context.mcp.dispose() } catch { /* ignore */ }
-      await new Promise(resolve => server.close(() => resolve()))
+      await new Promise(resolve => {
+        // Let pending responses finish, but bound the wait if a renderer
+        // reconnected an event stream during shutdown.
+        const timer = setTimeout(() => server.closeAllConnections(), 1500)
+        timer.unref()
+        server.close(() => { clearTimeout(timer); resolve() })
+      })
     },
   }
 }

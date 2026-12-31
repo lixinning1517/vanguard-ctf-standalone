@@ -5,7 +5,7 @@
 - `bash` 在沙盒 `/work` 中执行（Docker 容器，或 Windows 内置 WSL2 专属发行版 + bubblewrap）。
 - 解题会话的 `vanguard_ctf_*` MCP 由**同一道题对应的沙盒内**独立进程提供（`/opt/vanguard-venv/bin/python3 -I /opt/vanguard/tools/vanguard_mcp.py`），与 bash 共享 `/work`。
 - 控制面保持原样：Electron、Web UI、`host/server.mjs`、控制器、AES-256-GCM 凭据库和 LLM 调用仍在 Windows 宿主进程里。
-- 沙盒后端顺序：Docker 镜像 → 专属 WSL2 分发版 → 本地执行回退。没有后端的机器仍可 100% 使用本地工具链。
+- 本分支的 `auto` 依次检查 Docker 镜像和专用 WSL2 分发版，均不可用时等待用户授权本地执行。显式指定 `docker` 或 `wsl` 失败时阻止任务，不能在界面中改为本地运行。
 
 ## 0.4.0 沙盒镜像与离线 rootfs
 
@@ -82,7 +82,7 @@ docker build -t vanguard-ctf-sandbox:0.4 -f sandbox\Dockerfile.sandbox sandbox\
 每道题首次使用时启动一个 `vg_solver_<hash>` 容器：
 
 - `-v <题目目录>:/work:rw`、`-v <应用目录>/dsh-guosai-preset:/opt/vanguard:ro`；不挂载 `.ctf/`、密钥或宿主盘符。
-- `--cpus 2 --memory 4g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges`；需要调试时开启 `SYS_PTRACE` 与 seccomp=unconfined。
+- `--cpus 2 --memory 4g --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges`。默认不添加 `SYS_PTRACE`，不覆盖 Docker 默认 seccomp。只有内部调用显式传入 `allowPtrace: true` 才单独申请该能力，并使用独立容器名、保留默认 seccomp、输出调试警告。常规解题不会打开它。
 - 离线静态题（`needsRemote === false`）使用 `--network none`；远程交互题使用 bridge。
 - 删除/暂停/冻结/归档及 solved 收尾空闲后，控制器调用 `agent.dispose()` 与 `sandbox.disposeChallenge(challenge.absDir)` 释放容器和挂载。
 
@@ -131,6 +131,10 @@ bwrap --ro-bind / / --dev /dev --proc /proc
 5. 上传 GitHub Actions Artifact；推送到 `v*` 标签时由 `softprops/action-gh-release` 自动附加到 GitHub Release。
 
 下载 Artifact/Release 后把 `vanguard-rootfs.tar.gz` 放入 `runtime\` 再重建便携版/安装包，即可实现离线一包分发与首次启动自动导入。
+
+## 本地模式的权限
+
+即使显式配置了 `local` 或 `off`，也需要在界面确认后才能启动任务。授权覆盖本次运行的全部工作空间，重启即失效。当前数据目录的 `providers.json` 存有明文密钥时禁止本地执行。进程环境白名单不会隔离用户文件、网络或系统中的其他凭据。处理不可信附件时请使用隔离环境。
 
 ## 自检与回退
 

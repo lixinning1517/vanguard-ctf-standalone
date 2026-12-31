@@ -28,7 +28,7 @@ function normalizePreferredMode(value) {
   if (!raw || raw === 'auto') return 'auto'
   if (['off', 'local', 'disabled', 'none'].includes(raw)) return 'local'
   if (raw === 'docker' || raw === 'wsl') return raw
-  return 'auto'
+  return 'invalid'
 }
 
 /**
@@ -233,37 +233,37 @@ function spawnCaptureRaw(file, args, { timeoutMs = 30000, env = process.env } = 
 const detectWslKernelStatusUncached = detectWslKernelStatus
 
 /** Pick docker -> wsl (self-managed distro) -> local fallback. */
-export function detectSandboxMode(preferred = process.env.VANGUARD_SANDBOX || 'auto') {
-  const choice = String(preferred || 'auto').trim().toLowerCase()
-  if (!choice || choice === 'auto') {
-    // continue to auto-detection
-  } else if (['off', 'local', 'disabled', 'none'].includes(choice)) {
+export function detectSandboxMode(preferred = process.env.VANGUARD_SANDBOX || 'auto', run = execFileSync) {
+  const choice = normalizePreferredMode(preferred)
+  if (choice === 'invalid') return { mode: 'blocked', reason: 'invalid_sandbox_mode' }
+  if (choice === 'local') {
     return { mode: 'local', reason: 'disabled_by_config' }
   }
   const image = process.env.VANGUARD_SANDBOX_IMAGE || DEFAULT_IMAGE
   if (choice === 'docker' || choice === 'auto') {
     try {
-      execFileSync('docker', ['image', 'inspect', image], { stdio: 'ignore', timeout: 2500, windowsHide: true })
+      run('docker', ['image', 'inspect', image], { stdio: 'ignore', timeout: 2500, windowsHide: true })
       return { mode: 'docker', image, reason: '' }
     } catch {
-      if (choice === 'docker') return { mode: 'local', reason: `docker_image_missing:${image}` }
+      if (choice === 'docker') return { mode: 'blocked', reason: `docker_image_missing:${image}` }
     }
   }
   const distro = process.env.VANGUARD_SANDBOX_WSL || DEFAULT_WSL_DISTRO
   if (process.platform === 'win32' && (choice === 'wsl' || choice === 'auto')) {
     try {
-      const raw = execFileSync('wsl.exe', ['-l', '-q'], {
+      const raw = run('wsl.exe', ['-l', '-q'], {
         timeout: 2500,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
       })
       const distros = decodeWslBuffer(raw).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       if (distros.some(name => name.toLowerCase() === distro.toLowerCase())) return { mode: 'wsl', distro, reason: '' }
-      if (choice === 'wsl') return { mode: 'local', reason: `wsl_distro_missing:${distro}` }
+      if (choice === 'wsl') return { mode: 'blocked', reason: `wsl_distro_missing:${distro}` }
     } catch {
-      if (choice === 'wsl') return { mode: 'local', reason: 'wsl_unavailable' }
+      if (choice === 'wsl') return { mode: 'blocked', reason: 'wsl_unavailable' }
     }
   }
+  if (choice === 'wsl') return { mode: 'blocked', reason: 'wsl_unavailable' }
   return { mode: 'local', reason: 'no_sandbox_backend_ready' }
 }
 
@@ -276,6 +276,7 @@ export class SandboxManager {
     this.platform = platform
     this.wslDistro = process.env.VANGUARD_SANDBOX_WSL || DEFAULT_WSL_DISTRO
     this.info = detectSandboxMode(preferredMode)
+    this.localAuthorized = false
     this.containers = new Map()
     this.wslMounts = new Map()
     this._wslKernelCache = null
@@ -294,6 +295,46 @@ export class SandboxManager {
 
   isSandboxed() {
     return this.info.mode === 'docker' || this.info.mode === 'wsl'
+  }
+
+  // Permission belongs to this running host only. Never restore it from a workspace.
+  authorizeLocal() {
+    if (this.info.mode !== 'local') {
+      throw Object.assign(new Error('当前模式不允许本地执行'), { code: 'local_mode_disabled', statusCode: 409 })
+    }
+    this.checkLocalConfig()
+    this.localAuthorized = true
+  }
+
+  checkLocalConfig() {
+    // A shell running as the user can read any plaintext credentials on disk.
+    // Refuse local execution even with consent if our config contains a key.
+    const file = path.join(this.home, 'providers.json')
+    let safe = false
+    try {
+      const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+      safe = Array.isArray(config.providers) && config.providers.every(p => !p.apiKey)
+    } catch (error) { safe = error.code === 'ENOENT' }
+    if (!safe) {
+      throw Object.assign(new Error('providers.json 含有密钥或无法安全读取。请使用沙盒，或清除已保存的密钥并改用环境变量。'), {
+        code: 'local_credentials_present', statusCode: 403,
+      })
+    }
+  }
+
+  assertExecutionAllowed() {
+    if (this.isSandboxed()) return
+    if (this.info.mode !== 'local') {
+      throw Object.assign(new Error('指定沙盒不可用，已阻止执行（' + this.info.reason + '）。请修复配置并重启应用。'), {
+        code: 'sandbox_unavailable', statusCode: 409,
+      })
+    }
+    if (!this.localAuthorized) {
+      throw Object.assign(new Error('本地执行没有沙盒隔离。请先确认风险，或启用沙盒。'), {
+        code: 'local_consent_required', statusCode: 403,
+      })
+    }
+    this.checkLocalConfig()
   }
 
   describe() {
@@ -376,13 +417,14 @@ export class SandboxManager {
     const preferred = this.preferredKind()
     const mode = this.info.mode
     const importing = Boolean(this.wslImport.inProgress)
-    const setupRecommended = this.platform === 'win32' && mode === 'local'
+    const setupRecommended = this.platform === 'win32' && ['local', 'blocked'].includes(mode)
       && (preferred === 'auto' || preferred === 'wsl')
     return {
       ok: true,
       platform: this.platform,
       isWindows: this.platform === 'win32',
       mode,
+      localAuthorized: mode === 'local' && this.localAuthorized,
       reason: this.info.reason || '',
       preferredMode: preferred,
       image: this.info.image || '',
@@ -439,7 +481,7 @@ export class SandboxManager {
     if (!force && this.info.mode === 'docker') {
       return failed('docker_active', 'Docker 沙盒已启用；未自动导入 WSL2 分发版。')
     }
-    if (!force && !['auto', 'wsl'].includes(this.preferredKind())) {
+    if (!['auto', 'wsl'].includes(this.preferredKind())) {
       return failed('sandbox_disabled_by_config', '沙盒已被环境变量关闭；未自动导入 WSL2 分发版。')
     }
     const distros = this.listWslDistros({ force: true })
@@ -620,14 +662,14 @@ export class SandboxManager {
     return 'vg_solver_' + this._challengeKey(challengeRoot) + (allowNetwork ? '' : '_offline')
   }
 
-  dockerRunArgs(challengeRoot, { allowNetwork = true, allowPtrace = true, name = '' } = {}) {
+  dockerRunArgs(challengeRoot, { allowNetwork = true, allowPtrace = false, name = '' } = {}) {
     const root = path.resolve(challengeRoot)
     return [
-      'run', '-d', '--rm', '--name', name || this._containerName(root, allowNetwork),
+      'run', '-d', '--rm', '--name', name || this._containerName(root, allowNetwork) + (allowPtrace === true ? '_debug' : ''),
       '--cpus', '2', '--memory', '4g', '--pids-limit', '256',
       '--security-opt', 'no-new-privileges',
       '--cap-drop', 'ALL',
-      ...(allowPtrace ? ['--cap-add', 'SYS_PTRACE', '--security-opt', 'seccomp=unconfined'] : []),
+      ...(allowPtrace === true ? ['--cap-add', 'SYS_PTRACE'] : []),
       '--network', allowNetwork ? 'bridge' : 'none',
       '-v', `${root}:/work:rw`,
       '-v', `${this.presetDir}:/opt/vanguard:ro`,
@@ -637,10 +679,11 @@ export class SandboxManager {
     ]
   }
 
-  ensureDockerContainer(challengeRoot, { allowNetwork = true, allowPtrace = true } = {}) {
+  ensureDockerContainer(challengeRoot, { allowNetwork = true, allowPtrace = false } = {}) {
     if (this.info.mode !== 'docker') throw new Error('Docker sandbox backend is not active')
     const root = path.resolve(challengeRoot)
-    const key = root.toLowerCase() + '|' + (allowNetwork ? 'net' : 'off')
+    const debug = allowPtrace === true
+    const key = root.toLowerCase() + '|' + (allowNetwork ? 'net' : 'off') + (debug ? '|debug' : '')
     const existing = this.containers.get(key)
     if (existing) {
       try {
@@ -651,7 +694,8 @@ export class SandboxManager {
       } catch { /* recreate below */ }
       this.containers.delete(key)
     }
-    const name = this._containerName(root, allowNetwork)
+    const name = this._containerName(root, allowNetwork) + (debug ? '_debug' : '')
+    if (debug) console.warn('[sandbox] explicit SYS_PTRACE requested for ' + name)
     try { execFileSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 10000, windowsHide: true }) } catch { /* ignore stale container */ }
     const args = this.dockerRunArgs(root, { allowNetwork, allowPtrace, name })
     execFileSync('docker', args, { stdio: 'ignore', timeout: 20000, windowsHide: true })

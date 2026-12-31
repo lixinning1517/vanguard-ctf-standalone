@@ -639,7 +639,7 @@ export function apply(ctx) {
     } catch (error) {
       const status = Number.isInteger(error?.statusCode) ? error.statusCode : 400
       controller.log('API error:', error?.message ?? String(error))
-      sendJson(res, status, { ok: false, error: error?.message ?? String(error) })
+      sendJson(res, status, { ok: false, code: error?.code, error: error?.message ?? String(error) })
     }
   }
 

@@ -1,6 +1,7 @@
 import { Archive, ArchiveRestore, Clock3, Cpu, Download, Eye, FolderOpen, Paperclip, Pencil, Trash2 } from 'lucide-react'
 import { challengeProgressText, deriveStatus, formatClock, formatRelative, formatTokens } from '../format'
 import { useLiveDuration } from '../hooks'
+import { useApp } from '../store/AppStore'
 import type { Challenge, RightTab, ViewMode } from '../types'
 import { DropdownMenu, type MenuItem } from './ui'
 import { StatusBadge } from './status'
@@ -32,6 +33,7 @@ interface ChallengeCardProps {
 }
 
 export function ChallengeCard({ challenge, view, onOpen, onEdit, onOpenDirectory, onExport, onArchive, onDelete }: ChallengeCardProps) {
+  const { sandboxStatus } = useApp()
   const status = deriveStatus(challenge)
   const duration = useLiveDuration(challenge.usage)
   const progress = challengeProgressText(challenge)
@@ -69,6 +71,8 @@ export function ChallengeCard({ challenge, view, onOpen, onEdit, onOpenDirectory
         </span>
         {challenge.points !== null && challenge.points !== undefined ? <span className="points">{challenge.points} 分</span> : null}
         {challenge.archived ? <span className="archived-mark"><Archive size={12} />已归档</span> : null}
+        {sandboxStatus?.mode === 'local' ? <span className="archived-mark">本地 · 非沙盒</span> : null}
+        {sandboxStatus?.mode === 'blocked' ? <span className="archived-mark">沙盒不可用</span> : null}
         <span className="card-head-spacer" />
         <DropdownMenu items={items} ariaLabel={`${challenge.title} 的更多操作`} />
       </div>

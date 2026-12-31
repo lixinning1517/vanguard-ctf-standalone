@@ -273,7 +273,8 @@ export interface SandboxStatus {
   ok: boolean
   platform: string
   isWindows: boolean
-  mode: 'docker' | 'wsl' | 'local' | string
+  mode: 'docker' | 'wsl' | 'local' | 'blocked'
+  localAuthorized?: boolean
   reason?: string
   preferredMode: string
   image?: string
