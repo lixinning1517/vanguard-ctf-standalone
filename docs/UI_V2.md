@@ -230,17 +230,18 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 `ubuntu-24.04` 上强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（无真实后端即失败，不允许 SKIPPED），并运行 Linux 真实 `bwrap + setpriv` 对等测试（`host/mock/bwrap-linux-test.mjs`）。固定在 24.04 是为了避开 Ubuntu 26.04 宿主 bubblewrap 的 AppArmor 限制；WSL 的 Debian rootfs 不受该限制。
 - **本地新增验证**：`test:sandbox-setup`（内核输出解析、导入状态机与参数、UAC 命令、`/app/sandbox/*` 接口）、`test:ui:sandbox`（模拟未启用 WSL2 时的顶部按钮/设置页状态与共享 started 状态）、`test:sandbox` 的断网、C 编译、r2/7z/pip check 与 MCP 专武（`triage_file` / `misc_png_inspect` / `bin_analyze`）断言、`test:lifecycle` 等既有回归。
 
-**0.4.0 验收记录（本机 Ubuntu 24.04 构建节点，2026-12-30 UTC）**
+**0.4.0 验收记录（本地 Ubuntu 24.04 节点 + GitHub Actions，2026-12-30/31 UTC）**
 
 - 构建环境：Ubuntu 24.04.5、Docker 29.1.3、Node v22.24.0。VM 的 Docker 未装 buildx，使用 `DOCKER_BUILDKIT=0` 执行同一多阶段 Dockerfile；构建通过 `--network host --build-arg APT_MIRROR=<本地 HTTPS 转发>` 绕开该 VM 的透明 HTTP 缓存，Dockerfile/CI 默认仍使用 `deb.debian.org`。
 - `pip check`：`No broken requirements found.`；Dockerfile 中 25 个 Python 发行包全部可导入。
 - `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`。覆盖 `/work` 同步、离线 `curl 1.1.1.1` 被阻断、`gcc` 编译运行 C、`r2` 执行、`7z/tshark/gdb/upx/binwalk/exiftool` 存在、`pip check`，以及沙盒内 MCP `triage_file` / `misc_png_inspect` / `bin_analyze`。
 - `sudo env "PATH=$PATH" node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。覆盖 uid/gid 1000、`HOME=/tmp`、`DSH_HOME`、`/run` 隐藏、preset 只读、`NoNewPrivs`、离线断网与在线访问宿主 loopback。测试的 HTTP 夹具在同一 Node 进程内，故 bwrap 改为异步子进程，避免 `spawnSync` 阻塞事件循环。
-- 离线 rootfs：`vanguard-rootfs.tar.gz` 为 **245,254,540 字节（233.9 MiB）**，低于 250 MiB；SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
-- 安装包：`dist\VanguardCTF-Setup-0.4.0.exe` 为 **469,046,272 字节（447.3 MB）**，SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`。静默安装 `/S /DIR=<临时目录> /NOSHORTCUT` 退出码 0；安装目录中的 rootfs 哈希与上文一致，`package.json` 版本为 0.4.0。
+- 离线 rootfs（内置最终版来自云端 Artifact）：`vanguard-rootfs.tar.gz` 为 **245,253,205 字节（233.9 MiB）**，低于 250 MiB；SHA-256 `83834883e7dd57b432d856c8d3f5e4fb0d930db218d56969c4a9e4bc222c8b82`。
+- 安装包：`dist\VanguardCTF-Setup-0.4.0.exe` 为 **469,039,616 字节（447.3 MB）**，SHA-256 `8858891c58f36d04592494fa539b13f12752eac2b27013aafc3fd311577eef87`。静默安装 `/S /DIR=<临时目录> /NOSHORTCUT` 退出码 0；安装目录中的 rootfs 哈希与云端 Artifact 一致，`package.json` 版本为 0.4.0。
 - 安装后的 `VanguardCTF.exe` 以 `VANGUARD_SANDBOX=local` 运行 Electron E2E：`ELECTRON_V2_PASS`，创建/打开真实工作空间、题目卡片与 legacy 工作台正常，0 控制台错误。
 - 本机 Windows 实际探测为 `wsl_not_installed`、无分发版、rootfs 已识别；安装版以默认 `auto` 模式再运行一次 Electron E2E 仍为 `ELECTRON_V2_PASS`，顶部显示「Windows 内置 Linux 沙盒尚未启用」与「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮，0 控制台错误且未触发导入。
-- GitHub Actions 在本次验证时受官方 “Run start delays for Actions runners” 事故影响（run 52846234435 排队未启动），所以以上镜像/rootfs/安装包由等价的 Ubuntu 24.04 构建节点产出；同一 Dockerfile、Docker 真实隔离测试和 bwrap 对等测试已全部通过，workflow 保留供事故恢复后重跑并产出云端 Artifact。
+- **云端实跑**：GitHub Actions run [52906563395](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52906563395)（head `36d83ff`，`ubuntu-24.04`）于 2026-12-31 05:14 UTC 成功，构建、`pip check`、真实 Docker 隔离、真实 bwrap 对等测试、rootfs 导出与 Artifact 上传步骤全部通过；Artifact `vanguard-rootfs`（ID `18305443805`）即最终安装包内置的 rootfs。
+- CI 调优记录：受 GitHub runner 分配事故影响，run 4 曾长时间排队；恢复后在 Ubuntu 26.04 上又因宿主 `bwrap` 的 AppArmor 限制导致 `setpriv` 降权失败，run 5 因 Docker Hub 的 `docker/dockerfile:1` 前端返回 500 失败。最终固定 `ubuntu-24.04`、移除可选 `# syntax` 指令改用 Docker 内建 Dockerfile 前端，并给镜像构建加入有限重试，run 6 通过。
 
 仍未验证：真实 Windows/WSL2 对 `vanguard-ctf-box` 的首次导入与一键开启 UAC 流程（当前仅有状态机/接口/UI 桩测试）；真实 DeepSeek 三题复测仍需模型凭据。
 

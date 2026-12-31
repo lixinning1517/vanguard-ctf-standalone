@@ -135,12 +135,12 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 - 新增本地回归：`test:sandbox-setup`、`test:ui:sandbox`；`test:sandbox` 增加断网、C 编译、r2/7z/pip check 与 `misc_png_inspect`、`bin_analyze` 的沙盒内断言；主流程与浏览器 E2E 继续通过。
 - bwrap 对等测试改为异步启动子进程，修复 HTTP 夹具与 `spawnSync` 同进程导致的在线可达误报；真实 Ubuntu 24.04 节点上 `BWRAP_PARITY_PASS`。
 
-2026-12-30 UTC 在 Ubuntu 24.04 构建节点（Docker 29.1.3、Node v22.24.0）完成等价真实构建：
+2026-12-30/31 UTC 在 Ubuntu 24.04 构建节点完成本地等价真实构建，并在 GitHub Actions 上完成云端真实构建：
 
 - `pip check` 无冲突，Dockerfile 内 25 个 Python 发行包全部可导入。
 - `VANGUARD_SANDBOX=docker npm run test:sandbox`：`SANDBOX_SMOKE_PASS`；`sudo node host/mock/bwrap-linux-test.mjs`：`BWRAP_PARITY_PASS`。
-- 最终 rootfs `vanguard-rootfs.tar.gz`：245,254,540 字节（233.9 MiB），SHA-256 `b374c5e86f8c53009f6a57cdff308e3f9805181b6f1a438dd65ea2f7657a56b0`。
-- 0.4.0 安装包：469,046,272 字节（447.3 MB），SHA-256 `e594235888aa5d10b6b405e32153687aa4b1381dd24420d2956c2e4dacb3c78b`；静默安装后的 rootfs 哈希匹配，Electron E2E `ELECTRON_V2_PASS`，0 控制台错误。
+- 云端 run [52906563395](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/52906563395)（head `36d83ff`）成功；Artifact `vanguard-rootfs`（ID `18305443805`）中的 `vanguard-rootfs.tar.gz`：245,253,205 字节（233.9 MiB），SHA-256 `83834883e7dd57b432d856c8d3f5e4fb0d930db218d56969c4a9e4bc222c8b82`。
+- 0.4.0 安装包：469,039,616 字节（447.3 MB），SHA-256 `8858891c58f36d04592494fa539b13f12752eac2b27013aafc3fd311577eef87`；已用云端 rootfs 重新打包，静默安装后的 rootfs 哈希与 Artifact 匹配，Electron E2E `ELECTRON_V2_PASS`，0 控制台错误。
 - 本机 Windows 实际状态为 `wsl_not_installed`、无分发版、rootfs 已识别；安装版以默认 `auto` 模式运行的 Electron E2E 通过，真实显示一键开启入口且不触发导入。
 
-仍未完成：真实 Windows/WSL2 的 `vanguard-ctf-box` 首次导入与一键开启 UAC 流程未在 Linux 节点执行；真实 DeepSeek 三题复测需要模型凭据。GitHub Actions 当时受官方 runner 分配延迟事故影响，云端 run 仍在排队；workflow 与本机实测使用相同 Dockerfile 和测试。
+仍未完成：真实 Windows/WSL2 的 `vanguard-ctf-box` 首次导入与一键开启 UAC 流程未在 Linux 节点执行；真实 DeepSeek 三题复测需要模型凭据。
