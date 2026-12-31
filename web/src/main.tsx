@@ -1,11 +1,11 @@
+import { VanguardMark } from './components/Brand'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
-import { AppProvider } from './store/AppStore'
+import { AppProvider, initialTheme } from './store/AppStore'
 import './styles.css'
 
-const initialTheme = window.localStorage.getItem('vanguard-theme') === 'light' ? 'light' : 'dark'
-document.documentElement.dataset.theme = initialTheme
+document.documentElement.dataset.theme = initialTheme()
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -22,7 +22,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
     if (this.state.error) {
       return (
         <div className="app-fatal">
-          <span className="app-loading-mark">V</span>
+          <VanguardMark size={42} />
           <strong>界面发生了错误</strong>
           <p>{this.state.error.message || '未知错误'}</p>
           <button type="button" onClick={() => { this.setState({ error: null }); window.location.reload() }}>重新加载应用</button>

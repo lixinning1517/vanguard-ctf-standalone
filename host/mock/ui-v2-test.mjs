@@ -143,6 +143,10 @@ async function clickSidebarWorkspace(name) {
 try {
   await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
   await page.getByRole('button', { name: '创建第一个工作空间', exact: true }).waitFor({ timeout: 20000 })
+  await page.locator('html[data-theme="light"] .welcome-hero').waitFor({ timeout: 5000 })
+  await shot('00-welcome-light.png')
+  await page.getByRole('button', { name: '切换为深色' }).click()
+  await page.locator('html[data-theme="dark"] .welcome-hero').waitFor({ timeout: 5000 })
   await shot('01-welcome-dark.png')
 
   await page.getByRole('button', { name: '创建第一个工作空间', exact: true }).click()
@@ -166,6 +170,7 @@ try {
     const card = [...document.querySelectorAll('.challenge-card')].find(item => item.textContent?.includes('EasyWeb'))
     return card?.textContent?.includes('已完成')
   }, null, { timeout: 30000 })
+  await page.locator('.challenge-collection.view-list').waitFor({ timeout: 5000 })
   await shot('03-overview-solved-dark.png')
 
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
@@ -238,6 +243,8 @@ try {
   await shot('09-overview-solved-dark.png')
 
   // Search and card/list views are functional.
+  await page.locator('.segmented button').nth(0).click()
+  await page.locator('.challenge-collection.view-grid').waitFor({ timeout: 10000 })
   await page.locator('.segmented button').nth(1).click()
   await page.locator('.challenge-collection.view-list').waitFor({ timeout: 10000 })
   await page.locator('.segmented button').nth(0).click()
@@ -308,7 +315,25 @@ try {
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
   await page.locator('.session-page').waitFor()
   await page.locator('.timeline-user').first().waitFor({ timeout: 15000 })
+  const shortMessage = page.locator('.timeline-user .long-content').last()
+  if (await shortMessage.evaluate(el => getComputedStyle(el).maskImage !== 'none')) {
+    throw new Error('a short message was faded despite fitting in the chat')
+  }
   await shot('15-session-light.png')
+
+  // The desktop app permits 1024 × 680. Keep navigation and send controls reachable.
+  await page.setViewportSize({ width: 1024, height: 680 })
+  await page.getByRole('tab', { name: '文件' }).click()
+  await page.locator('.file-panel').waitFor()
+  for (const selector of ['.session-header', '.right-tabs', '.composer-toolbar', '.chat-column']) {
+    if (await page.locator(selector).evaluate(el => el.scrollWidth > el.clientWidth + 1)) {
+      throw new Error('horizontal overflow at minimum desktop width in ' + selector)
+    }
+  }
+  await page.locator('.session-header').getByRole('button', { name: '收起右侧信息栏' }).click()
+  await page.locator('.right-rail').getByRole('button', { name: '进展' }).click()
+  await page.locator('.session-right').waitFor()
+  await page.setViewportSize({ width: 1480, height: 940 })
   await page.getByRole('button', { name: '返回工作空间', exact: true }).click()
 
   // Export the real wp.md through the card menu (browser download event).

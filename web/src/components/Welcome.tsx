@@ -1,6 +1,6 @@
-import { ArrowRight, Check, Cpu, FolderOpen, Plus, Shield, Terminal, Upload } from 'lucide-react'
+import { ArrowRight, Cpu, FolderOpen, Plus } from 'lucide-react'
 import { errorMessage } from '../api'
-import { openLegacyWorkbench } from '../desktop'
+import { Summit } from './Brand'
 import { formatDate } from '../format'
 import { useApp } from '../store/AppStore'
 import type { Workspace } from '../types'
@@ -38,18 +38,18 @@ export function Welcome({ onCreate, onOpenExisting, onOpenModelSettings, onOpenW
         {fatalError ? <Alert kind="error">{fatalError}</Alert> : null}
         {recoveryWarning ? <Alert kind="warning">{recoveryWarning}</Alert> : null}
         <div className="welcome-hero">
-          <div className="welcome-brand"><span className="welcome-logo"><Shield size={22} /></span> VANGUARD CTF</div>
-          <h1>把每一道题，<br />变成一次清晰的工作过程。</h1>
-          <p>一个工作空间收纳一场比赛或一段练习；每道题拥有独立的附件目录、上下文和 Agent 会话。工作状态、文件与产出都在同一个地方。</p>
+          <Summit />
+          <h1>欢迎使用 Vanguard</h1>
+          <p>为一场比赛或一次练习创建工作空间，集中管理题目、附件和解题记录。</p>
           <div className="welcome-actions">
-            <Button variant="primary" size="lg" icon={<Plus size={17} />} onClick={onCreate}>创建第一个工作空间</Button>
+            <Button variant="primary" size="lg" icon={<Plus size={17} />} onClick={onCreate}>{openWorkspaces.length || archived.length ? '新建工作空间' : '创建第一个工作空间'}</Button>
             <Button variant="secondary" size="lg" icon={<FolderOpen size={17} />} onClick={onOpenExisting}>打开已有工作空间</Button>
           </div>
           <div className="welcome-model-status">
             <span className={`model-health-dot ${modelConfigured ? 'ready' : ''}`} />
             {modelConfigured
               ? <span>模型已配置：{settings?.default.provider} / {settings?.default.model}</span>
-              : <span>尚未配置模型 API Key，可以先创建工作空间，之后再配置。</span>}
+              : <span>开始解题前，请先配置模型。</span>}
             {!modelConfigured ? <button type="button" onClick={onOpenModelSettings}><Cpu size={13} />配置模型</button> : null}
           </div>
         </div>
@@ -95,37 +95,6 @@ export function Welcome({ onCreate, onOpenExisting, onOpenModelSettings, onOpenW
             </div>
           </section>
         ) : null}
-
-        <section className="welcome-section">
-          <div className="welcome-section-head"><h2>工作方式</h2></div>
-          <div className="welcome-steps">
-            <div className="welcome-step">
-              <span className="step-index">01</span>
-              <span className="step-icon"><Upload size={18} /></span>
-              <strong>导入或创建题目</strong>
-              <p>拖入本地附件，多个文件可以属于同一道题；也可以手动填写题干、分值、标签和远程地址。</p>
-            </div>
-            <div className="welcome-step">
-              <span className="step-index">02</span>
-              <span className="step-icon"><Cpu size={18} /></span>
-              <strong>一题一个 Agent 会话</strong>
-              <p>开始任务后，Agent 在题目自己的目录里分析、执行和写文件。上下文跨重启持久化。</p>
-            </div>
-            <div className="welcome-step">
-              <span className="step-index">03</span>
-              <span className="step-icon"><Check size={18} /></span>
-              <strong>跟进真实进展与产出</strong>
-              <p>工具调用、文件变更、候选结果、题解和用量都来自真实运行事件，不模拟进度。</p>
-            </div>
-          </div>
-        </section>
-
-        <footer className="welcome-footer">
-          <span>本地优先 · 题目和会话保存在你的电脑上</span>
-          <button type="button" onClick={async () => { try { await openLegacyWorkbench() } catch (error) { notify('error', errorMessage(error)) } }}>
-            <Terminal size={14} />打开高级工作台
-          </button>
-        </footer>
       </div>
     </main>
   )

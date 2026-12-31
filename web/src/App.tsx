@@ -1,3 +1,4 @@
+import { VanguardMark } from './components/Brand'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
 import { errorMessage } from './api'
@@ -100,7 +101,7 @@ export default function App() {
   if (initialLoading && !overview) {
     return (
       <div className="app-loading">
-        <span className="app-loading-mark">V</span>
+        <VanguardMark size={42} />
         <strong>Vanguard CTF</strong>
         <span className="app-loading-text"><Spinner size={15} /> 正在载入工作空间与会话…</span>
       </div>

@@ -138,6 +138,8 @@ export function SessionPanels({
             type="button"
             key={item.id}
             role="tab"
+            aria-label={item.label}
+            title={item.label}
             aria-selected={tab === item.id}
             className={tab === item.id ? 'active' : ''}
             onClick={() => onTab(item.id)}

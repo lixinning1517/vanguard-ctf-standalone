@@ -43,9 +43,9 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null)
 
-function initialTheme(): Theme {
+export function initialTheme(): Theme {
   const stored = window.localStorage.getItem('vanguard-theme')
-  return stored === 'light' ? 'light' : 'dark'
+  return stored === 'dark' ? 'dark' : 'light'
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {

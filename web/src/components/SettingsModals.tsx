@@ -226,8 +226,8 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
 export function AppSettingsModal({ onClose, onOpenLegacy }: { onClose: () => void; onOpenLegacy: () => void }) {
   const { theme, setTheme, health, notify } = useApp()
   const themes: Array<{ id: Theme; icon: ReactNode; title: string; description: string }> = [
-    { id: 'dark', icon: <Moon size={18} />, title: '深色', description: '默认主题，适合长时间分析' },
-    { id: 'light', icon: <Sun size={18} />, title: '浅色', description: '明亮环境下保持清晰层级' },
+    { id: 'dark', icon: <Moon size={18} />, title: '深色', description: '适合光线较暗的环境' },
+    { id: 'light', icon: <Sun size={18} />, title: '浅色', description: '默认主题，适合明亮环境' },
   ]
   return (
     <Modal

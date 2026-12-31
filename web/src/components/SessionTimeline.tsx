@@ -17,7 +17,7 @@ function LongBlock({ children, className = '' }: { children: ReactNode; classNam
     if (!element) return
     const measure = () => {
       if (expanded) return
-      setCanExpand(element.scrollHeight > element.clientHeight + 8)
+      setCanExpand(element.scrollHeight > element.clientHeight + 1)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -30,7 +30,7 @@ function LongBlock({ children, className = '' }: { children: ReactNode; classNam
   }, [children, expanded])
   return (
     <div className={`long-block ${className}`}>
-      <div ref={contentRef} className={`long-content ${expanded ? 'expanded' : 'collapsed'}`}>{children}</div>
+      <div ref={contentRef} className={`long-content ${expanded ? 'expanded' : canExpand ? 'collapsed truncated' : 'collapsed'}`}>{children}</div>
       {canExpand || expanded ? (
         !expanded
           ? <button type="button" className="long-expand" onClick={() => setExpanded(true)}>展开全文 <ChevronDown size={13} /></button>
@@ -138,7 +138,6 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
         if (entry.kind === 'user') {
           return (
             <div className="timeline-user" key={`u-${entry.seq}-${entry.id}`}>
-              <div className="message-avatar user-avatar">你</div>
               <div className="user-message">
                 <div className="message-meta"><span>你</span>{entry.at ? <time>{formatTime(entry.at)}</time> : null}</div>
                 <LongBlock className="user-text">

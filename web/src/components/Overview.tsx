@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Archive, ChevronDown, Clock3, Database, FileUp, FolderOpen, LayoutGrid, List, Plus, RefreshCw, Search,
+  Archive, ArrowDownWideNarrow, LayoutGrid, List, Plus, RefreshCw, Search,
   Settings, SlidersHorizontal, Upload, X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -11,6 +11,7 @@ import {
 import { usePersistentState } from '../hooks'
 import { useApp } from '../store/AppStore'
 import type { Challenge, RightTab, SortKey, StatusKey, ViewMode } from '../types'
+import { Summit } from './Brand'
 import { ChallengeCard } from './ChallengeCard'
 import {
   Alert, Button, ConfirmDialog, EmptyState, IconButton, SegmentedControl, Select, Spinner, TextInput,
@@ -34,7 +35,7 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
   const [category, setCategory] = useState('all')
   const [statusFilter, setStatusFilter] = useState<'all' | StatusKey>('all')
   const [sort, setSort] = useState<SortKey>('updated')
-  const [view, setView] = usePersistentState<ViewMode>('vanguard-view-mode', 'grid')
+  const [view, setView] = usePersistentState<ViewMode>('vanguard-view-mode', 'list')
   const [showArchived, setShowArchived] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Challenge | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -191,18 +192,14 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
 
       <header className="overview-header">
         <div className="overview-title">
-          <div className="eyebrow">工作空间</div>
-          <h1>{activeWorkspace.name}</h1>
-          <div className="title-meta">
-            <span className="path-text" title={activeWorkspace.root}>{activeWorkspace.root}</span>
-            {activeWorkspace.archived ? <span className="mini-badge">已归档</span> : null}
-          </div>
+          <h1 title={activeWorkspace.root}>{activeWorkspace.name}</h1>
+          {activeWorkspace.archived ? <span className="mini-badge">已归档</span> : null}
         </div>
         <div className="overview-actions">
           <IconButton label="刷新工作空间数据" onClick={() => { void refreshAll() }} disabled={overviewLoading}>
             <RefreshCw size={16} className={overviewLoading ? 'spin' : ''} />
           </IconButton>
-          <Button variant="secondary" icon={<Settings size={15} />} onClick={onOpenWorkspaceSettings}>工作空间设置</Button>
+          <IconButton label="工作空间设置" onClick={onOpenWorkspaceSettings}><Settings size={17} /></IconButton>
           <Button variant="secondary" icon={<Upload size={15} />} onClick={() => onImportFiles([])}>导入题目</Button>
           <Button variant="primary" icon={<Plus size={15} />} onClick={onNewChallenge}>新建题目</Button>
         </div>
@@ -212,55 +209,33 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
       {overview?.error && !fatalError ? <Alert kind="error" action={<Button size="sm" variant="secondary" onClick={() => { void refreshAll() }}>重试</Button>}>{overview.error}</Alert> : null}
       {!modelConfigured ? (
         <Alert kind="warning" action={<Button size="sm" variant="secondary" onClick={onOpenModelSettings}>配置模型</Button>}>
-          还没有配置可用的模型供应商。你仍然可以导入题目、补充信息，但开始解题前需要先配置 API Key。
+          还没有配置可用的模型供应商。可以先导入题目，开始解题前再配置 API Key。
         </Alert>
       ) : null}
 
-      <section className="stats-row" aria-label="工作空间统计">
-        <div className="stat-tile">
-          <span className="stat-label">题目总数</span>
-          <strong>{formatNumber(stats.total)}</strong>
-          <span className="stat-note">未归档题目</span>
-        </div>
-        <div className="stat-tile stat-running">
-          <span className="stat-label">运行中</span>
-          <strong>{stats.running}</strong>
-          <span className="stat-note">独立 Agent 会话</span>
-        </div>
-        <div className="stat-tile">
-          <span className="stat-label">待处理</span>
-          <strong>{stats.pending}</strong>
-          <span className="stat-note">待开始 / 排队 / 暂停 / 等待</span>
-        </div>
-        <div className="stat-tile stat-review">
-          <span className="stat-label">待确认</span>
-          <strong>{stats.review}</strong>
-          <span className="stat-note">需要你确认结果</span>
-        </div>
-        <div className="stat-tile stat-solved">
-          <span className="stat-label">已完成</span>
-          <strong>{stats.completed}</strong>
-          <span className="stat-note">已确认结果</span>
-        </div>
-        <div className="stat-tile stat-progress">
-          <div className="stat-progress-head"><span className="stat-label">整体进度</span><span className="progress-number">{stats.percent}%</span></div>
-          <div className="progress-track"><div className="progress-bar" style={{ width: `${stats.percent}%` }} /></div>
-          <span className="stat-note">{stats.completed} / {stats.total} 道题已完成</span>
-        </div>
-        <div className="stat-tile stat-tokens">
-          <span className="stat-label">Token 用量</span>
-          <strong>{formatTokens(overview?.usage?.totalTokens)}</strong>
-          <span className="stat-note">{formatNumber(overview?.usage?.modelCalls)} 次模型调用</span>
-        </div>
-      </section>
+      {!noChallenges ? (
+        <section className="workspace-summary" aria-label="工作空间统计">
+          <span className="completion" title={`整体进度 ${stats.percent}%`}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden>
+              <circle cx="10" cy="10" r="8" stroke="var(--border)" strokeWidth="3" />
+              <circle cx="10" cy="10" r="8" stroke="var(--accent)" strokeWidth="3" pathLength="100"
+                strokeDasharray={`${stats.percent} 100`} transform="rotate(-90 10 10)" />
+            </svg>
+            已完成 <b>{stats.completed} / {stats.total}</b>
+          </span>
+          <span>运行中 <b>{stats.running}</b></span>
+          <span>待处理 <b>{stats.pending}</b></span>
+          <span>待确认 <b>{stats.review}</b></span>
+          <span className="summary-usage">{formatTokens(overview?.usage?.totalTokens)} Token · {formatNumber(overview?.usage?.modelCalls)} 次调用</span>
+        </section>
+      ) : null}
 
       {noChallenges ? (
         <section className="empty-workspace">
-          <div className="empty-workspace-glow" />
+          <Summit />
           <EmptyState
-            icon={<Upload size={30} />}
             title="把第一道题放进这个工作空间"
-            description="拖拽题目附件到窗口任意位置，或者从本地选择文件。每个题目会自动拥独立的工作目录、附件目录和 Agent 会话。"
+            description="把附件拖到窗口即可导入。每道题都有自己的文件夹和对话。"
             actions={(
               <>
                 <Button variant="primary" icon={<Upload size={15} />} onClick={() => onImportFiles([])}>选择附件导入</Button>
@@ -268,21 +243,16 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
               </>
             )}
           />
-          <div className="onboarding-steps">
-            <div><span>01</span><strong>导入附件</strong><p>多文件可归属于同一道题，也可以批量创建。</p></div>
-            <div><span>02</span><strong>查看题目卡片</strong><p>状态、模型、时长和附件数量实时更新。</p></div>
-            <div><span>03</span><strong>进入独立会话</strong><p>查看真实工作过程、文件、进展和用量。</p></div>
-          </div>
         </section>
       ) : (
         <>
           <section className="workspace-toolbar">
-            <div className="category-tabs" role="tablist" aria-label="按方向筛选">
-              <button type="button" className={category === 'all' ? 'active' : ''} onClick={() => setCategory('all')}>
+            <div className="category-tabs" role="group" aria-label="按方向筛选">
+              <button type="button" aria-pressed={category === 'all'} className={category === 'all' ? 'active' : ''} onClick={() => setCategory('all')}>
                 {showArchived ? '全部归档' : '全部'}<span>{scoped.length}</span>
               </button>
               {categories.map(([name, count]) => (
-                <button type="button" key={name} className={category === name ? 'active' : ''} onClick={() => setCategory(name)}>
+                <button type="button" key={name} aria-pressed={category === name} className={category === name ? 'active' : ''} onClick={() => setCategory(name)}>
                   {name}<span>{count}</span>
                 </button>
               ))}
@@ -306,7 +276,7 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
                 </Select>
               </div>
               <div className="filter-select">
-                <ChevronDown size={14} style={{ display: 'none' }} />
+                <ArrowDownWideNarrow size={15} />
                 <Select value={sort} onChange={event => setSort(event.target.value as SortKey)} aria-label="排序方式">
                   <option value="updated">最近更新</option>
                   <option value="created">创建时间</option>
@@ -360,14 +330,12 @@ export function Overview({ onOpenChallenge, onImportFiles, onNewChallenge, onEdi
             />
           ) : (
             <section className={`challenge-collection view-${view}`} aria-live="polite">
-              <div className="collection-head">
-                <span>{showArchived ? `已归档 ${visible.length} 道` : `${visible.length} 道题目`}{filtersActive ? '（已筛选）' : ''}</span>
-                {overview?.state?.agentStats ? (
-                  <span className="collection-stats">
-                    Agent：{overview.state.agentStats.running || 0} 运行 · {overview.state.agentStats.queued || 0} 排队
-                  </span>
-                ) : null}
-              </div>
+              {filtersActive || overview?.state?.agentStats?.queued ? (
+                <div className="collection-head">
+                  <span>{visible.length} 道题目</span>
+                  {overview?.state?.agentStats?.queued ? <span>{overview.state.agentStats.queued} 排队中</span> : null}
+                </div>
+              ) : null}
               <div className="challenge-grid">
                 {visible.map(challenge => (
                   <ChallengeCard

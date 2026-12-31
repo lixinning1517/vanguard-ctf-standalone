@@ -1,3 +1,4 @@
+import { VanguardMark } from './Brand'
 import {
   Archive, BadgeCheck, BookOpen, Bug, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Clock3, Code2, Flag,
   FlaskConical, Folder, Globe2, Hand, ListOrdered, LoaderCircle, Pause, Rocket, Shield, Target, Terminal, Trophy,
@@ -50,9 +51,7 @@ export function WorkspaceGlyph({ icon, size = 15 }: { icon: string; size?: numbe
 export function AgentMark({ size = 18 }: { size?: number }) {
   return (
     <span className="agent-mark" style={{ width: size + 10, height: size + 10 }} aria-hidden>
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <path d="M5 18V6l7 8 7-8v12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <VanguardMark size={size + 4} />
     </span>
   )
 }

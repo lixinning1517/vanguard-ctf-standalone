@@ -1,6 +1,7 @@
+import { VanguardMark } from './Brand'
 import { useEffect, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, ChevronDown, ChevronRight, Clock3, Cpu, FolderOpen, FolderPlus, PanelLeftClose,
+  Archive, ArchiveRestore, ChevronDown, ChevronRight, Sun, Moon, Cpu, FolderOpen, FolderPlus, PanelLeftClose,
   PanelLeftOpen, Plus, Settings2, Terminal,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -28,9 +29,9 @@ export function Sidebar({
   activeChallengeId, onNavigateHome, onNavigateChallenge, onNewWorkspace, onOpenExisting, onOpenWorkspaceSettings,
   onOpenAppSettings, onOpenModelSettings, onOpenLegacy,
 }: SidebarProps) {
-  const { workspaces, activeId, activateWorkspace, refreshAll, notify, health, modelConfigured } = useApp()
+  const { workspaces, activeId, activateWorkspace, refreshAll, notify, health, modelConfigured, theme, setTheme } = useApp()
   const [collapsed, setCollapsed] = usePersistentState('vanguard-sidebar-collapsed', false)
-  const [width, setWidth] = usePersistentState('vanguard-sidebar-width', 276)
+  const [width, setWidth] = usePersistentState('vanguard-sidebar-width', 248)
   const [expanded, setExpanded] = usePersistentState<string[]>('vanguard-expanded-workspaces', [])
   const [showArchived, setShowArchived] = usePersistentState('vanguard-show-archived', false)
   const [busyWorkspace, setBusyWorkspace] = useState<string | null>(null)
@@ -40,7 +41,6 @@ export function Sidebar({
 
   const open = workspaces.filter(workspace => !workspace.archived)
   const archived = workspaces.filter(workspace => workspace.archived)
-  const recent = [...open].sort((a, b) => String(b.lastOpenedAt).localeCompare(String(a.lastOpenedAt))).slice(0, 3)
   const sorted = [...open].sort((a, b) => String(b.lastOpenedAt).localeCompare(String(a.lastOpenedAt)))
   const expandedSet = new Set(expanded)
 
@@ -193,8 +193,8 @@ export function Sidebar({
         <div className="sidebar-brand">
           <div className="brand-mark"><VanguardMark /></div>
           <div className="brand-text">
-            <strong>VANGUARD</strong>
-            <span>CTF WORKBENCH</span>
+            <strong>Vanguard</strong>
+            <span>CTF</span>
           </div>
           <IconButton label="折叠侧边栏" size="sm" onClick={() => setCollapsed(true)}><PanelLeftClose size={16} /></IconButton>
         </div>
@@ -210,33 +210,8 @@ export function Sidebar({
         </div>
 
         <div className="sidebar-scroll">
-          {open.length === 0 && archived.length === 0 ? (
-            <div className="sidebar-note">
-              <p>还没有工作空间。</p>
-              <span>创建一个工作空间，开始整理你的 CTF 题目。</span>
-            </div>
-          ) : null}
-
-          {recent.length > 1 ? (
-            <section className="sidebar-section recent-section">
-              <div className="sidebar-section-title"><Clock3 size={12} /><span>最近使用</span></div>
-              {recent.map(workspace => (
-                <button
-                  type="button"
-                  key={workspace.id}
-                  className={`recent-item ${workspace.id === activeId ? 'active' : ''}`}
-                  onClick={() => switchWorkspace(workspace)}
-                >
-                  <span className="recent-glyph" style={{ color: workspace.color }}><WorkspaceGlyph icon={workspace.icon} size={13} /></span>
-                  <span className="recent-name">{workspace.name}</span>
-                  <span className="recent-count">{workspace.counts?.total ?? workspace.challenges?.length ?? 0}</span>
-                </button>
-              ))}
-            </section>
-          ) : null}
-
           <section className="sidebar-section">
-            <div className="sidebar-section-title"><span>工作空间</span><span className="section-count">{open.length}</span></div>
+            {open.length ? <div className="sidebar-section-title"><span>工作空间</span><span className="section-count">{open.length}</span></div> : null}
             {sorted.map(workspace => {
               const isOpen = expandedSet.has(workspace.id)
               const isActive = workspace.id === activeId
@@ -252,6 +227,7 @@ export function Sidebar({
                     <button
                       type="button"
                       className="tree-toggle"
+                      aria-expanded={isOpen}
                       aria-label={isOpen ? '折叠题目列表' : '展开题目列表'}
                       onClick={() => toggleExpanded(workspace.id)}
                     >
@@ -263,9 +239,7 @@ export function Sidebar({
                       </span>
                       <span className="workspace-text">
                         <span className="workspace-name">{workspace.name}</span>
-                        <span className="workspace-sub">
-                          {workspace.loadError ? '数据读取失败' : `${workspace.counts?.total ?? challenges.length} 题 · ${workspace.counts?.solved ?? 0} 已解`}
-                        </span>
+                        {workspace.loadError ? <span className="workspace-sub">数据读取失败</span> : null}
                       </span>
                     </button>
                     <DropdownMenu
@@ -348,8 +322,10 @@ export function Sidebar({
             <span>高级工作台</span>
           </button>
           <div className="sidebar-footer-meta">
-            <span>Vanguard CTF</span>
             <span>v{health?.version || '—'}</span>
+            <IconButton size="sm" label={theme === 'dark' ? '切换为浅色' : '切换为深色'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </IconButton>
           </div>
         </div>
         <div className="sidebar-resizer" onMouseDown={startResize} title="拖动调整侧边栏宽度" />
@@ -368,14 +344,5 @@ export function Sidebar({
         </ConfirmDialog>
       ) : null}
     </>
-  )
-}
-
-function VanguardMark() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M3.5 6.5 12 20l8.5-13.5" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8 6.5h8" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" opacity="0.5" />
-    </svg>
   )
 }

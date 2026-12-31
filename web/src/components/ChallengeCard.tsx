@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Clock3, Cpu, Download, Eye, FolderOpen, Paperclip, Pencil, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Blocks, Cpu, Fingerprint, Globe, LockKeyhole, Smartphone, Terminal, Download, Eye, FolderOpen, Paperclip, Pencil, Trash2 } from 'lucide-react'
 import { challengeProgressText, deriveStatus, formatClock, formatRelative, formatTokens } from '../format'
 import { useLiveDuration } from '../hooks'
 import { useApp } from '../store/AppStore'
@@ -12,14 +12,10 @@ const CATEGORY_COLORS: Record<string, string> = {
   cloud: '#64b5f6', awdp: '#c084fc', blockchain: '#f0b429',
 }
 
-function categoryColor(category: string): string {
-  const normalized = category.toLowerCase()
-  if (CATEGORY_COLORS[normalized]) return CATEGORY_COLORS[normalized]
-  let hash = 0
-  for (let index = 0; index < category.length; index += 1) hash = (hash * 31 + category.charCodeAt(index)) | 0
-  const palette = ['#5b8cff', '#8b7cf6', '#e06c9f', '#e2a04b', '#3fb68b', '#4aa8c2', '#c66b5b', '#9aa4b2']
-  return palette[Math.abs(hash) % palette.length]
-}
+const CATEGORY_ICONS = new Map<string, typeof Globe>([
+  ['web', Globe], ['crypto', LockKeyhole], ['pwn', Terminal], ['reverse', Cpu],
+  ['forensics', Fingerprint], ['mobile', Smartphone],
+])
 
 interface ChallengeCardProps {
   challenge: Challenge
@@ -37,8 +33,17 @@ export function ChallengeCard({ challenge, view, onOpen, onEdit, onOpenDirectory
   const status = deriveStatus(challenge)
   const duration = useLiveDuration(challenge.usage)
   const progress = challengeProgressText(challenge)
-  const color = categoryColor(challenge.category)
+  const category = challenge.category.toLowerCase()
+  const color = Object.prototype.hasOwnProperty.call(CATEGORY_COLORS, category) ? CATEGORY_COLORS[category] : '#599694'
+  const Icon = CATEGORY_ICONS.get(category) || Blocks
+  const files = challenge.attachments?.length || 0
+  const safety = sandboxStatus?.mode === 'local' ? '本地 · 非沙盒' : sandboxStatus?.mode === 'blocked' ? '沙盒不可用' : ''
   const modelName = challenge.currentModel?.model || ''
+  const usage = [
+    challenge.currentModel ? `${challenge.currentModel.provider} / ${modelName}` : '尚未选择模型',
+    `活跃时长 ${formatClock(duration)}`,
+    `${formatTokens(challenge.usage?.totalTokens)} Token · ${challenge.usage?.modelCalls || 0} 次调用`,
+  ].join('\n')
   const items: MenuItem[] = [
     { label: '查看详情', icon: <Eye size={14} />, onSelect: () => onOpen(challenge, 'details') },
     { label: '编辑题目', icon: <Pencil size={14} />, onSelect: () => onEdit(challenge) },
@@ -61,57 +66,30 @@ export function ChallengeCard({ challenge, view, onOpen, onEdit, onOpenDirectory
       aria-label={`打开题目 ${challenge.title}`}
       onClick={() => onOpen(challenge)}
       onKeyDown={event => {
-        if (event.key === 'Enter' && (event.target as HTMLElement).closest('.menu-anchor') === null) onOpen(challenge)
+        if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return
+        event.preventDefault()
+        onOpen(challenge)
       }}
     >
-      <div className="card-head">
-        <span className="category-badge" style={{ color, background: `${color}1a`, borderColor: `${color}42` }}>
-          <span className="category-dot" style={{ background: color }} />
-          {challenge.category}
-        </span>
-        {challenge.points !== null && challenge.points !== undefined ? <span className="points">{challenge.points} 分</span> : null}
-        {challenge.archived ? <span className="archived-mark"><Archive size={12} />已归档</span> : null}
-        {sandboxStatus?.mode === 'local' ? <span className="archived-mark">本地 · 非沙盒</span> : null}
-        {sandboxStatus?.mode === 'blocked' ? <span className="archived-mark">沙盒不可用</span> : null}
-        <span className="card-head-spacer" />
-        <DropdownMenu items={items} ariaLabel={`${challenge.title} 的更多操作`} />
+      <span className="category-icon" style={{ color, backgroundColor: `${color}19` }}><Icon size={19} /></span>
+      <div className="card-name">
+        <h3 className="card-title" title={challenge.title}>{challenge.title}</h3>
+        <div className="card-subtitle">
+          {challenge.archived ? '已归档 · ' : ''}{challenge.category}
+          {challenge.points != null ? ` · ${challenge.points} 分` : ''}
+          {challenge.tags?.length ? <span>　{challenge.tags.map(tag => `#${tag}`).join('  ')}</span> : null}
+        </div>
       </div>
-
-      <h3 className="card-title" title={challenge.title}>{challenge.title}</h3>
-
-      <div className="card-progress">
+      <div className="card-status" title={[progress, safety].filter(Boolean).join('\n')}>
         <StatusBadge challenge={challenge} compact />
-        <span className="progress-summary" title={progress}>{progress}</span>
       </div>
-
-      {challenge.tags?.length ? (
-        <div className="card-tags">
-          {challenge.tags.slice(0, 3).map(tag => <span key={tag} className="tag">#{tag}</span>)}
-          {challenge.tags.length > 3 ? <span className="tag tag-more">+{challenge.tags.length - 3}</span> : null}
-        </div>
-      ) : null}
-
-      <div className="card-footer">
-        <span className="card-meta" title={challenge.currentModel ? `${challenge.currentModel.provider} / ${challenge.currentModel.model}` : '尚未选择模型'}>
-          <Cpu size={13} /><span>{modelName || '未启动模型'}</span>
-        </span>
-        <span className="card-meta" title={`活跃解题时长（累计）${formatClock(duration)}`}>
-          <Clock3 size={13} /><span>{formatClock(duration)}</span>
-        </span>
-        <span className="card-meta" title={`${challenge.attachments?.length || 0} 个附件`}>
-          <Paperclip size={13} /><span>{challenge.attachments?.length || 0}</span>
-        </span>
-        <span className="card-meta card-updated" title={`最近更新：${challenge.updatedAt || '—'}`}>
-          {formatRelative(challenge.updatedAt)}
-        </span>
-      </div>
-      {view === 'list' ? (
-        <div className="card-list-extra">
-          <span>{formatTokens(challenge.usage?.totalTokens)} Token</span>
-          <span>{challenge.usage?.modelCalls || 0} 次调用</span>
-          <span>{challenge.attachments?.length || 0} 个附件</span>
-        </div>
-      ) : null}
+      {view === 'grid' ? <div className="card-progress" title={progress}>{progress}</div> : null}
+      <span className="card-files" title={`${files} 个附件`}><Paperclip size={14} />{files}</span>
+      <span className="card-usage" title={usage}>
+        {view === 'grid' && modelName ? `${modelName} · ` : ''}{duration ? formatClock(duration) : '—'}
+      </span>
+      <span className="card-updated" title={[challenge.updatedAt, usage].join('\n')}>{formatRelative(challenge.updatedAt)}</span>
+      <DropdownMenu items={items} ariaLabel={`${challenge.title} 的更多操作`} />
     </article>
   )
 }

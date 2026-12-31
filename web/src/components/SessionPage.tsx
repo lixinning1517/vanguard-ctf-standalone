@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { ApiError, api, errorMessage } from '../api'
 import { downloadTextFile, openChallengeDirectory } from '../desktop'
-import { deriveStatus, emptyUsage, formatClock, formatNumber, formatTokens, statusTextForSummary } from '../format'
+import { deriveStatus, emptyUsage, formatClock, formatNumber, formatTokens } from '../format'
 import { useLiveDuration, usePersistentState } from '../hooks'
 import { useApp } from '../store/AppStore'
 import type {
@@ -599,9 +599,6 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
     { label: '删除题目', icon: <Trash2 size={14} />, danger: true, onSelect: () => { setDeleteError(''); setDeleteOpen(true) } },
   ]
 
-  const statusText = statusTextForSummary({
-    status: challenge.status, solverRunning: challenge.solverRunning, awaitingAttention: challenge.awaitingAttention,
-  })
   const startDisabledReason = challenge.archived ? '题目已归档' : starting ? '正在启动' : ''
   const startingSession = starting || (challenge.sessionExists && !snapshot && loading)
   const sessionUnavailable = !snapshot && !challenge.sessionExists && !startingSession
@@ -619,7 +616,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
             : status === 'candidate'
               ? '发现候选结果，等待你在「题解」页确认。'
               : status === 'solved'
-                ? '题目已完成。你仍可以继续向 Agent 提问或整理题解。'
+                ? '已完成，仍可继续提问或整理题解。'
                 : status === 'queued'
                   ? '正在等待可用的并发槽位。'
                   : hasSession ? '会话已就绪，可以发送消息。' : '还没有开始任务。'
@@ -643,9 +640,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
         </div>
         <div className="session-header-right">
           <span className="header-chip status-chip"><StatusBadge challenge={challenge} /></span>
-          <span className="header-chip model-chip" title={currentModel ? `${currentModel.provider} / ${currentModel.model}` : '尚未选择模型'}>
-            <Cpu size={13} /><span>{currentModel?.model || '未启动模型'}</span>
-          </span>
+          {challenge.sessionExists && entries.length ? <span className="context-count">{entries.filter(entry => entry.kind === 'tool').length} 次工具调用</span> : null}
           <span className="header-chip time-chip" title="活跃解题时长"><Clock3 size={13} /><span>{formatClock(liveDuration)}</span></span>
           <DropdownMenu items={moreItems} ariaLabel="题目更多操作" />
           <IconButton label={rightOpen ? '收起右侧信息栏' : '展开右侧信息栏'} onClick={() => setRightOpen(value => !value)}>
@@ -659,12 +654,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
           {!sseConnected ? (
             <div className="live-banner"><WifiOff size={14} /><span>实时连接中断，正在自动重连；会话仍可运行，恢复后会补齐遗漏的事件。</span></div>
           ) : null}
-          <div className="session-context-strip">
-            <span className={`context-dot tone-${status}`} />
-            <span>{challenge.archived ? '题目已归档' : startingSession ? '正在启动独立会话…' : hasSession ? '独立 Agent 会话' : '会话尚未开始'}</span>
-            {challenge.sessionExists && entries.length ? <span className="context-count">{entries.filter(entry => entry.kind === 'tool').length} 次工具调用</span> : null}
-            {challenge.remoteText && challenge.solverRunning ? <span className="context-remote"><FolderOpen size={12} />远程环境已提供</span> : null}
-          </div>
+          {challenge.remoteText && challenge.solverRunning ? <span className="context-remote"><FolderOpen size={13} />远程环境已提供</span> : null}
 
           {sessionError ? (
             <Alert kind="error" action={<Button size="sm" variant="secondary" icon={<RefreshCw size={13} />} onClick={() => { void fetchSession() }}>重试</Button>}>
@@ -678,13 +668,13 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
             {!hasSession && !startingSession && sessionUnavailable ? (
               <div className="session-start-card">
                 <div className="session-start-icon"><Play size={26} /></div>
-                <h2>{status === 'queued' ? '正在等待可用槽位' : challenge.archived ? '题目已归档' : '开始这道题的独立会话'}</h2>
+                <h2>{status === 'queued' ? '正在等待可用槽位' : challenge.archived ? '题目已归档' : '开始解题'}</h2>
                 <p>
                   {status === 'queued'
                     ? '当前并发槽位已满，任务会在槽位释放后自动开始。'
                     : challenge.archived
                       ? '取消归档后，可以重新开始或继续本任务的 Agent 会话。'
-                      : '开始后会在该题自己的工作目录中运行 Agent。对话、工具调用、工作进展和产出文件都会保存在这道题下。'}
+                      : '对话、工具调用和生成的文件都会保存在这道题下。'}
                 </p>
                 {!challenge.archived ? (
                   <Button
@@ -737,7 +727,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
                       ? '填写远程环境地址或连接说明，发送后会交给 Agent…'
                       : status === 'waiting'
                         ? '补充信息，或回答 Agent 的问题…'
-                        : '补充信息或发送消息…'}
+                        : '给 Vanguard 发送消息…'}
                 rows={1}
                 disabled={composerDisabled || sending}
                 aria-label="发送消息"
@@ -786,7 +776,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
                   {!running && canContinue ? (
                     <Button variant="secondary" size="sm" icon={<Play size={14} />} loading={starting} disabled={starting} onClick={() => { void startTask() }}>继续任务</Button>
                   ) : null}
-                  {!running && canStartNew ? (
+                  {!running && canStartNew && !sessionUnavailable ? (
                     <Button variant="primary" size="sm" icon={<Play size={14} />} loading={starting} disabled={starting || status === 'queued'} onClick={() => { void startTask() }}>
                       {status === 'queued' ? '排队中' : '开始任务'}
                     </Button>
