@@ -227,7 +227,7 @@ npm run test:llm:real   # 需要 DEEPSEEK_API_KEY
 - **WSL2 内核检测与一键启用**：`detectWslKernelStatus()` 解析中英文 `wsl --version`/`--status` 输出；若 Windows 尚未启用 WSL2 内核，前端顶部/设置页显示「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮，调用 `POST /app/sandbox/enable-wsl` → PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"`（仅一次 UAC）。
 - **新增接口**：`GET /app/sandbox/status`、`POST /app/sandbox/enable-wsl`、`POST /app/sandbox/import-bundled`；前端应用设置新增「Linux 沙盒」状态段，显示模式、内核/分发版、离线 rootfs、导入进度与错误，并复用同一组操作。
 - **bwrap 真实执行修正**：drvfs work 挂载 `-o rw,uid=1000,gid=1000`；bwrap 先绑定 preset/work 源，再以 `--perms 01777 --tmpfs` 覆盖 `/tmp`、`/run`、`/home/ctf`；`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent`；移除 `--share-net` 和无 `--unshare-user` 的 `--uid/--gid`，仅离线题传 `--unshare-net`，末尾用 `setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs` 降权。
-- **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（无真实后端即失败，不允许 SKIPPED），并运行 Linux 真实 `bwrap + setpriv` 对等测试（`host/mock/bwrap-linux-test.mjs`）。
+- **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 `ubuntu-24.04` 上强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（无真实后端即失败，不允许 SKIPPED），并运行 Linux 真实 `bwrap + setpriv` 对等测试（`host/mock/bwrap-linux-test.mjs`）。固定在 24.04 是为了避开 Ubuntu 26.04 宿主 bubblewrap 的 AppArmor 限制；WSL 的 Debian rootfs 不受该限制。
 - **本地新增验证**：`test:sandbox-setup`（内核输出解析、导入状态机与参数、UAC 命令、`/app/sandbox/*` 接口）、`test:ui:sandbox`（模拟未启用 WSL2 时的顶部按钮/设置页状态与共享 started 状态）、`test:sandbox` 的断网、C 编译、r2/7z/pip check 与 MCP 专武（`triage_file` / `misc_png_inspect` / `bin_analyze`）断言、`test:lifecycle` 等既有回归。
 
 **0.4.0 验收记录（本机 Ubuntu 24.04 构建节点，2026-12-30 UTC）**

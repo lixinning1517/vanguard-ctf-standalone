@@ -128,7 +128,7 @@ MCP 工具逐项：`unpack_archive`×3、`wsl_safe_run`×3、`misc_pcap_analyze`
 0.4.0 把 0.3.x 的“本机手建镜像”改为闭环分发：
 
 - `sandbox/Dockerfile.sandbox` 采用 builder/runtime 多阶段构建，最终镜像清理 apt 文档、locale 与全部 `__pycache__`；默认镜像标签 `vanguard-ctf-sandbox:0.4`。runtime 还移除 Unicorn 静态库、重复 Z3 库、Z3 CLI、测试目录、wheel、GCC LTO 前端与 sanitizer 运行库；保留 pip/setuptools 和 `libc6-dev`，验证 `pip check` 与 `gcc` 编译 C 可用。为控制体积，runtime 不安装 `zbar-tools`（其 ImageMagick 依赖栈不在本次清单内）。
-- `.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上真实构建镜像，强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（缺失后端即失败，不允许 SKIPPED），再执行 Linux 真实 `bwrap + setpriv` 对等测试；随后导出 `vanguard-rootfs.tar.gz`（≤ ~250 MiB，附 SHA-256）并上传 Artifact，`v*` tag 时自动发布 GitHub Release。
+- `.github/workflows/sandbox-rootfs.yml` 在 `ubuntu-24.04` 上真实构建镜像，强制 `VANGUARD_SANDBOX=docker npm run test:sandbox`（缺失后端即失败，不允许 SKIPPED），再执行 Linux 真实 `bwrap + setpriv` 对等测试；随后导出 `vanguard-rootfs.tar.gz`（≤ ~250 MiB，附 SHA-256）并上传 Artifact，`v*` tag 时自动发布 GitHub Release。固定 24.04 以避免 Ubuntu 26.04 宿主 bubblewrap 的 AppArmor 限制阻断 `setpriv` 降权。
 - Windows 首次启动自动把随包的 `runtime/vanguard-rootfs.tar.gz` 静默导入为 `vanguard-ctf-box`（`wsl --import ... --version 2`），成功即切换 `mode:'wsl'`；无需 Docker、管理员权限或联网。
 - `detectWslKernelStatus()` 检测 WSL2 内核；未启用时前端顶部/设置页显示一键启用按钮，经 PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList "--install --no-distribution"` 完成一次 UAC 安装，重启后自动导入。
 - WSL bwrap 改用 `setpriv` 降权、`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`、`--die-with-parent` 和正确的 `--unshare-net`（仅离线），解决 `--share-net`/无用户命名空间的 `--uid/--gid` 无效问题。

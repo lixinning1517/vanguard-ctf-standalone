@@ -122,7 +122,7 @@ bwrap --ro-bind / / --dev /dev --proc /proc
 
 ## Cloud CI：真实构建、隔离测试与 rootfs 发布
 
-`.github/workflows/sandbox-rootfs.yml`（ubuntu-latest）执行：
+`.github/workflows/sandbox-rootfs.yml`（`ubuntu-24.04`，与本地真实验证基线一致；Ubuntu 26.04 宿主 bubblewrap 的 AppArmor 限制会阻断 `setpriv` 降权）执行：
 
 1. 真实构建 `sandbox/Dockerfile.sandbox`；
 2. `VANGUARD_SANDBOX=docker npm run test:sandbox`，缺失后端会直接失败（不允许 SKIPPED）；覆盖 `/work` 可见/可写、宿主盘符不可见、**断网**（`curl` 不通）、`gcc` 编译 C、r2/7z 等 CLI、`pip check` 以及沙盒内 MCP 的 `triage_file` / `misc_png_inspect` / `bin_analyze` 专武调用；

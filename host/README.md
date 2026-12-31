@@ -55,7 +55,7 @@ Linux 执行沙盒（Docker / WSL2+bwrap / local 回退）、`/work` 路径、�
 - **后端接口**：`GET /app/sandbox/status`（模式、WSL2 内核、分发版、离线 rootfs、导入进度/错误）、`POST /app/sandbox/enable-wsl`（PowerShell `Start-Process wsl.exe -Verb RunAs -ArgumentList '--install --no-distribution'`，仅首次 UAC 提权）与 `POST /app/sandbox/import-bundled`（强制/手动后台导入）。这些接口只监听本机回环地址。
 - **前端入口**：Windows 上 WSL2 内核不可用时，页面顶部显示「一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）」按钮；应用设置 →「Linux 沙盒」展示当前模式、内核/分发版/rootfs 状态、导入进度，并复用同一组操作。首次导入期间页面会轮询状态并在完成后自动隐藏横幅。
 - **WSL2 执行细节**：工作区 drvfs 使用 `-o rw,uid=1000,gid=1000`；bwrap 先绑定 preset/work 源，再以 `--tmpfs /run`、`--tmpfs /home/ctf` 隐藏宿主挂载点；`/tmp`、`/run`、`/home/ctf` 使用 `--perms 01777`，`HOME=/tmp`、`DSH_HOME=/tmp/vanguard-home`，并启用 `--die-with-parent`。移除了无效的 `--share-net` 和缺少 `--unshare-user` 的 `--uid/--gid`，改为末尾 `setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs`；仅离线题追加 `--unshare-net`。
-- **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 ubuntu-latest 上构建镜像、以 `VANGUARD_SANDBOX=docker npm run test:sandbox` 跑真实隔离（缺失后端即失败，不允许 SKIPPED），再安装 bubblewrap 运行真实 `bwrap + setpriv` 对等测试。成功后导出 rootfs、校验大小/哈希、上传 Artifact；推送 `v*` 标签时自动附加到 GitHub Release。
+- **云端验证**：`.github/workflows/sandbox-rootfs.yml` 在 `ubuntu-24.04` 上构建镜像、以 `VANGUARD_SANDBOX=docker npm run test:sandbox` 跑真实隔离（缺失后端即失败，不允许 SKIPPED），再安装 bubblewrap 运行真实 `bwrap + setpriv` 对等测试。成功后导出 rootfs、校验大小/哈希、上传 Artifact；推送 `v*` 标签时自动附加到 GitHub Release。固定 24.04 是为了避开 Ubuntu 26.04 宿主 bubblewrap 的 AppArmor 限制。
 
 新增本地回归：
 

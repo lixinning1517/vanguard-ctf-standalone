@@ -39,7 +39,10 @@ env:
 jobs:
   build-rootfs:
     name: Build image, verify isolation and export rootfs
-    runs-on: ubuntu-latest
+    # Keep the parity harness on 24.04: the host bwrap shipped by Ubuntu 26.04
+    # loads an AppArmor profile that blocks the subsequent setpriv UID drop on
+    # GitHub runners. The Debian rootfs used by WSL has no such restriction.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout
