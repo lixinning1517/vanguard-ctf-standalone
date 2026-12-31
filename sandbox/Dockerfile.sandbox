@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # ---------------------------------------------------------------------------
 # Stage 1: build the complete Python CTF venv with all native dependencies.
 # This stage is discarded, so build-only dependencies (cmake, Python dev
