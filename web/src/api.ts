@@ -93,6 +93,11 @@ export const api = {
   saveModelSettings(payload: unknown) {
     return request<{ ok: boolean; model: ModelSettings }>('/host/settings/model', { method: 'POST', body: JSON.stringify(payload) })
   },
+  discoverModels(payload: { provider: string; baseURL: string; apiKey?: string; confirmPreviousBaseURL?: string }) {
+    return request<{ ok: boolean; ids: string[]; partial: boolean }>('/host/settings/model/discover', {
+      method: 'POST', body: JSON.stringify(payload), timeoutMs: 15000,
+    })
+  },
   testModel(payload: { provider: string; model: string }) {
     return request<{ ok: boolean; preview?: string; latencyMs?: number; error?: string }>('/host/settings/model/test', {
       method: 'POST', body: JSON.stringify(payload), timeoutMs: 30000,

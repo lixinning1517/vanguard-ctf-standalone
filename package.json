@@ -1,7 +1,7 @@
 {
   "name": "vanguard-ctf-standalone",
   "productName": "Vanguard CTF",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",
@@ -13,6 +13,7 @@
     "build:web": "vite build --config vite.config.ts",
     "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
     "build": "npm run build:web",
+    "test:catalog": "node host/mock/model-catalog-test.mjs",
     "test:stability": "node host/mock/stability-suite.mjs",
     "test:budget": "node host/mock/budget-test.mjs",
     "test:reliability": "node host/mock/reliability-test.mjs",

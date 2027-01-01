@@ -2827,20 +2827,42 @@ button:disabled {
 }
 
 .provider-models {
+  max-height: 120px;
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
+.catalog-manual {
+  align-self: flex-start;
+  color: var(--text-2);
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.catalog-manual:hover { text-decoration: underline; }
+.model-chip:hover, .model-chip[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.model-chip[aria-pressed="true"] { background: var(--accent-soft); }
 .model-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border: 1px solid transparent;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 6px;
+  min-height: 24px;
+  padding: 3px 7px;
   border-radius: 4px;
   background: var(--surface-2);
-  color: var(--text-3);
-  font-size: 11px;
+  color: var(--text-2);
+  font-size: 12px;
   font-family: ui-monospace, Consolas, monospace;
 }
 

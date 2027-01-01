@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { appHome, ensureConfig, bundledPython, saveConfig, normalizeLimits } from './config.mjs'
+import { discoverModels } from './model-catalog.mjs'
 import { createHostContext } from './context.mjs'
 import { createAppApi } from './app-api.mjs'
 import { redactSensitiveText, redactValue } from './redact.mjs'
@@ -679,6 +680,15 @@ export async function startHost(options = {}) {
           json(res, 200, { ok: true, model: maskedModelSettings() })
         } catch (error) {
           json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
+        }
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/host/settings/model/discover') {
+        try {
+          const body = await readBody(req)
+          json(res, 200, await discoverModels(context.llm, body))
+        } catch (error) {
+          json(res, error.statusCode || 400, { ok: false, error: error instanceof SyntaxError ? '请求格式错误' : error.message })
         }
         return
       }

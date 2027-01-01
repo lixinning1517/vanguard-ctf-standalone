@@ -84,3 +84,16 @@ macOS、Node.js 24.22.3、Chrome 和开发版 Electron。类型检查、前端�
 | 通过 | ui-v2-nomodel-test、ui-v2-controls-test、ui-v2-test、ui-sandbox-setup-test、electron-v2-smoke |
 | 部分执行 | sandbox-smoke-test 完成本地模拟和参数检查，跳过真实隔离验证 |
 | 跳过 | windows-vault-test 需要 Windows 实机 |
+
+## 0.5.1 · 获取第三方模型列表
+
+在主工作台的「模型设置」里选择供应商卡片，填写服务商给出的 OpenAI 兼容 Base URL 和 API Key，点击「获取模型」。例如基础地址末尾是 /v1 时，应用会请求 /v1/models。不要填写完整的聊天接口地址。原地址可以直接使用已保存的密钥或已绑定的环境变量。
+
+- 下方显示本次查询到的模型 ID，超过 8 个时显示搜索框。点选模型即可设为待保存的默认值。「保存模型配置」会合并新旧 ID，保留已配置模型。关闭弹窗会丢弃未保存的改动。
+- 点击获取时才查询一次。此操作不创建会话，不发送题目内容，不调用聊天接口。列表只代表接口返回的模型，无法确认每个模型的聊天权限、工具调用支持和剩余额度。保存后可以单独测试连接，连接测试会发起模型请求。
+- 默认 12 秒超时。仅允许 HTTPS 和本机回环 HTTP，拒绝重定向。更改地址需填写新密钥并确认，旧凭据不会自动发送给新地址。原有本机执行授权与密钥保存互斥规则继续生效。
+- 目前只读第一批，接口声明还有更多时显示「仅首批」。超出 2 MiB 或 2000 个有效 ID 时拒绝导入。列表为空或接口不兼容时可以手动添加模型 ID。
+
+代码入口依次为 [模型设置](../web/src/components/SettingsModals.tsx)、[宿主路由](../host/server.mjs) 和 [列表请求](../host/model-catalog.mjs)。请求遵循 [OpenAI List models 协议](https://developers.openai.com/api/reference/resources/models/methods/list)。使用 [本地模拟服务和浏览器回归](../host/mock/model-catalog-test.mjs) 可复测获取、搜索、选用、失败处理、保存与重启。单独运行 npm run test:catalog 时请先构建前端，非默认 Edge 安装路径需设置 EDGE_PATH。
+
+本轮 macOS 验证通过类型检查、构建和脚本语法检查。首次全套测试中，快速填写新地址时未出现预期的密钥提醒。已等配置读取完成再开放编辑，加入模拟延迟测试。专项连续两次通过。全套重跑 19 组，17 组通过，0 组失败。sandbox-smoke-test 仅执行本地部分，windows-vault-test 跳过。真实第三方接口、Windows 打包版和凭据回读尚未验证。构建仍提示单个 JS 文件超过 500 kB。

@@ -1,22 +1,78 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, Cpu, ExternalLink, HardDrive, KeyRound, Moon, Sun, Terminal, Zap } from 'lucide-react'
+import { Check, RefreshCw, Cpu, ExternalLink, HardDrive, KeyRound, Moon, Sun, Terminal, Zap } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
-import type { ModelSettings, Theme } from '../types'
+import type { ModelSettings, ProviderInfo, Theme } from '../types'
 import { Alert, Button, Field, Modal, Select, TextInput } from './ui'
 import { SandboxSettingsSection } from './SandboxSupport'
 
+type Catalog = { ids: string[]; available?: string[]; manual?: string[]; note?: string; error?: string }
+
+function mergeModels(provider: ProviderInfo, catalog?: Catalog) {
+  const saved = new Map(provider.models.map(model => [model.id, model]))
+  for (const id of catalog?.ids ?? []) {
+    if (!saved.has(id)) saved.set(id, { id, name: id })
+  }
+  return Array.from(saved.values())
+}
+
+function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd }: {
+  item: ProviderInfo; catalog?: Catalog; selected: string; disabled: boolean
+  onSelect: (id: string) => void; onAdd: (id: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [manual, setManual] = useState(false)
+  const [value, setValue] = useState('')
+  const models = catalog?.available?.map(id => ({ id })) ?? mergeModels(item, catalog)
+  const match = models.filter(model => model.id.toLowerCase().includes(query.trim().toLowerCase()))
+  const id = value.trim()
+  const valid = id && !/[\s<>\x00-\x1f\x7f]/.test(id)
+  function add() {
+    if (!valid || disabled) return
+    onAdd(id)
+    setValue('')
+    setQuery('')
+    setManual(false)
+  }
+  return (
+    <>
+      {catalog?.error && <Alert kind="error">{catalog.error}</Alert>}
+      {catalog?.note && <span className="muted" role="status">{catalog.note}</span>}
+      {models.length > 8 && <TextInput type="search" placeholder="搜索模型 ID" value={query} onChange={e => setQuery(e.target.value)} />}
+      <div className="provider-models">
+        {match.map(model => (
+          <button type="button" className="model-chip" key={model.id} disabled={disabled}
+            aria-pressed={selected === model.id} title={`将 ${model.id} 设为默认模型`}
+            onClick={() => onSelect(model.id)}>{model.id}</button>
+        ))}
+        {!match.length && <span className="muted">暂无匹配模型</span>}
+      </div>
+      {manual ? (
+        <div className="input-row">
+          <TextInput autoFocus value={value} placeholder="填写模型 ID" maxLength={256} disabled={disabled}
+            onChange={e => setValue(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add() }} />
+          <Button size="sm" disabled={!valid || disabled} onClick={add}>添加并选用</Button>
+          <Button size="sm" variant="ghost" onClick={() => setManual(false)}>取消</Button>
+        </div>
+      ) : <button type="button" className="catalog-manual" disabled={disabled} onClick={() => setManual(true)}>手动添加模型</button>}
+    </>
+  )
+}
+
 export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
-  const { settings: cachedSettings, refreshSettings, refreshAll, notify } = useApp()
-  const [data, setData] = useState<ModelSettings | null>(cachedSettings)
-  const [loading, setLoading] = useState(!cachedSettings)
-  const [providerId, setProviderId] = useState(cachedSettings?.default.provider || '')
-  const [modelId, setModelId] = useState(cachedSettings?.default.model || '')
+  const { refreshSettings, refreshAll, notify } = useApp()
+  const [data, setData] = useState<ModelSettings | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [providerId, setProviderId] = useState('')
+  const [modelId, setModelId] = useState('')
   const [limits, setLimits] = useState<ModelSettings['limits'] | null>(null)
   const [keys, setKeys] = useState<Record<string, string>>({})
   const [baseURLs, setBaseURLs] = useState<Record<string, string>>({})
   const [clearKeys, setClearKeys] = useState<Set<string>>(new Set())
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [fetching, setFetching] = useState('')
+  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
+  const busy = saving || Boolean(fetching)
   const [testing, setTesting] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -35,10 +91,11 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   }, [])
 
   const provider = useMemo(() => data?.providers.find(item => item.id === providerId) || data?.providers[0], [data, providerId])
-  const models = provider?.models || []
+  const models = provider ? mergeModels(provider, catalogs[provider.id]) : []
   const dirty = Boolean(data) && (
     providerId !== data?.default.provider || modelId !== data?.default.model
     || (limits !== null && JSON.stringify(limits) !== JSON.stringify(data?.limits))
+    || data?.providers.some(item => mergeModels(item, catalogs[item.id]).length > item.models.length)
     || Object.values(keys).some(value => value.trim()) || clearKeys.size > 0
     || Object.entries(baseURLs).some(([id, value]) => value !== data?.providers.find(item => item.id === id)?.baseURL)
   )
@@ -46,16 +103,63 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   function chooseProvider(id: string) {
     setProviderId(id)
     const next = data?.providers.find(item => item.id === id)
-    if (next && !next.models.some(model => model.id === modelId)) setModelId(next.models[0]?.id || '')
+    const choices = next ? mergeModels(next, catalogs[id]) : []
+    if (!choices.some(model => model.id === modelId)) setModelId(choices[0]?.id || '')
     setTestResult(null)
     setMessage('')
+  }
+
+  function selectModel(item: ProviderInfo, id: string) {
+    setProviderId(item.id)
+    setModelId(id)
+    setTestResult(null)
+    setMessage('')
+  }
+
+  function resetCatalog(item: ProviderInfo) {
+    const manual = catalogs[item.id]?.manual || []
+    setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual } }))
+    if (providerId === item.id && !manual.includes(modelId) && !item.models.some(model => model.id === modelId)) {
+      setModelId(item.models[0]?.id || '')
+    }
+    setTestResult(null)
+    setMessage('')
+  }
+
+  async function fetchCatalog(item: ProviderInfo) {
+    const baseURL = baseURLs[item.id]?.trim()
+    const apiKey = keys[item.id]?.trim()
+    const changed = baseURL !== item.baseURL
+    const previous = catalogs[item.id] || { ids: [] }
+    function showError(error: string) {
+      setCatalogs(old => ({ ...old, [item.id]: { ...previous, note: '', error } }))
+    }
+    if (!baseURL) return showError('请填写 Base URL')
+    if (changed && !apiKey) return showError('地址已更改，请为新地址重新填写 API Key')
+    if (changed && !window.confirm(`确认向以下地址发送刚填写的 API Key 以获取模型？\n${baseURL}\n此操作不会保存配置。`)) return
+    setFetching(item.id)
+    setTestResult(null)
+    setMessage('')
+    try {
+      const result = await api.discoverModels({ provider: item.id, baseURL, apiKey, confirmPreviousBaseURL: item.baseURL })
+      const ids = Array.from(new Set([...(previous.manual || []), ...result.ids]))
+      if (providerId === item.id && !ids.includes(modelId) && !item.models.some(model => model.id === modelId)) {
+        setModelId(item.models[0]?.id || '')
+      }
+      const note = `已获取 ${result.ids.length} 个模型${result.partial ? '（仅首批）' : ''}。下方仅显示本次结果，点击选用。保存时保留原有模型。`
+      setCatalogs(old => ({ ...old, [item.id]: { ids, available: result.ids, manual: previous.manual, note } }))
+    } catch (failure) {
+      showError(errorMessage(failure))
+    } finally {
+      setFetching('')
+    }
   }
 
   async function save() {
     if (!data || busy) return
     if (!providerId || !modelId) { setError('请选择默认供应商和模型'); return }
     if (clearKeys.has(providerId) && keys[providerId]?.trim()) { setError('不能同时填写并清除同一个供应商的 Key'); return }
-    setBusy(true)
+    setSaving(true)
     setError('')
     setMessage('')
     try {
@@ -64,6 +168,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           id: item.id,
           baseURL: baseURLs[item.id]?.trim() || item.baseURL,
           confirmPreviousBaseURL: item.baseURL,
+          ...(catalogs[item.id]?.ids.length ? { models: mergeModels(item, catalogs[item.id]) } : {}),
           ...(keys[item.id]?.trim() ? { apiKey: keys[item.id].trim() } : {}),
           ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
         })),
@@ -85,7 +190,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
   }
 
@@ -93,6 +198,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setProviderId(next.default.provider)
     setModelId(next.default.model)
     setKeys({})
+    setCatalogs({})
     setClearKeys(new Set())
     setBaseURLs(Object.fromEntries(next.providers.map(item => [item.id, item.baseURL])))
   }
@@ -123,10 +229,10 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       dismissible={!busy}
       footer={(
         <>
-          <Button variant="secondary" icon={<Zap size={15} />} loading={testing} disabled={busy || !modelId} onClick={test}>测试连接</Button>
+          <Button variant="secondary" icon={<Zap size={15} />} loading={testing} disabled={busy || !modelId || dirty} title={dirty ? "先保存配置再测试连接" : undefined} onClick={test}>测试连接</Button>
           <span className="footer-spacer" />
           <Button variant="ghost" onClick={onClose} disabled={busy}>关闭</Button>
-          <Button variant="primary" loading={busy} disabled={!dirty && !clearKeys.size} onClick={save}>保存模型配置</Button>
+          <Button variant="primary" loading={saving} disabled={busy || testing || !dirty} onClick={save}>保存模型配置</Button>
         </>
       )}
     >
@@ -146,8 +252,8 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               </Select>
             </Field>
             <Field label="默认模型">
-              <Select value={modelId} onChange={event => setModelId(event.target.value)} disabled={busy}>
-                {models.map(model => <option key={model.id} value={model.id}>{model.name} · {model.id}</option>)}
+              <Select value={modelId} onChange={event => { setModelId(event.target.value); setTestResult(null) }} disabled={busy}>
+                {models.map(model => <option key={model.id} value={model.id}>{model.name === model.id ? model.id : `${model.name} · ${model.id}`}</option>)}
               </Select>
             </Field>
           </div>
@@ -167,7 +273,8 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           </details>
           <div className="model-providers">
             {data.providers.map(item => {
-              const configured = item.hasKey && !clearKeys.has(item.id)
+              const changed = baseURLs[item.id]?.trim() !== item.baseURL
+              const configured = item.hasKey && !clearKeys.has(item.id) && !changed
               return (
                 <div className={`provider-card ${item.id === providerId ? 'active' : ''}`} key={item.id}>
                   <div className="provider-head">
@@ -176,20 +283,22 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                       <div>
                         <strong>{item.name}</strong>
                         <span className={`provider-status ${configured ? 'ready' : ''}`}>
-                          {configured ? <><Check size={12} /> {item.keySource === 'environment' ? '环境变量提供' : '已保存 Key'}</> : '尚未配置 Key'}
+                          {keys[item.id]?.trim() ? '已填写，待保存' : clearKeys.has(item.id) ? '保存后清除' : configured ? <><Check size={12} /> {item.keySource === 'environment' ? '环境变量提供' : '已保存 Key'}</> : '尚未配置 Key'}
                         </span>
                       </div>
                     </div>
-                    <code className="provider-id">{item.id}</code>
+                    <Button size="sm" icon={<RefreshCw size={13} />} loading={fetching === item.id}
+                      disabled={busy || testing || clearKeys.has(item.id)} onClick={() => fetchCatalog(item)}>获取模型</Button>
                   </div>
                   <div className="form-grid two">
-                    <Field label="API Key" hint={item.apiKeyEnv ? `也可以设置环境变量 ${item.apiKeyEnv}` : undefined}>
+                    <Field label="API Key" hint={!changed && item.apiKeyEnv ? `也可以设置环境变量 ${item.apiKeyEnv}` : undefined}>
                       <div className="input-row">
                         <TextInput
                           type="password"
                           value={keys[item.id] || ''}
                           onChange={event => {
                             const value = event.target.value
+                            resetCatalog(item)
                             setKeys(previous => ({ ...previous, [item.id]: value }))
                             if (value) setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })
                           }}
@@ -205,6 +314,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                             icon={<KeyRound size={14} />}
                             disabled={busy}
                             onClick={() => {
+                              resetCatalog(item)
                               setClearKeys(previous => new Set(previous).add(item.id))
                               setKeys(previous => ({ ...previous, [item.id]: '' }))
                             }}
@@ -219,20 +329,28 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                     <Field label="Base URL" hint="OpenAI 兼容接口的基础地址。">
                       <TextInput
                         value={baseURLs[item.id] || ''}
-                        onChange={event => setBaseURLs(previous => ({ ...previous, [item.id]: event.target.value }))}
+                        onChange={event => {
+                          resetCatalog(item)
+                          setBaseURLs(previous => ({ ...previous, [item.id]: event.target.value }))
+                        }}
                         spellCheck={false}
                         disabled={busy}
                       />
                     </Field>
                   </div>
-                  <div className="provider-models">
-                    {item.models.map(model => <span key={model.id} className="model-chip">{model.id}</span>)}
-                  </div>
+                  <ModelChoices key={catalogs[item.id]?.available ? "fetched" : "configured"} item={item} catalog={catalogs[item.id]} disabled={busy}
+                    selected={providerId === item.id ? modelId : ''} onSelect={id => selectModel(item, id)}
+                    onAdd={id => {
+                      setCatalogs(old => ({ ...old, [item.id]: {
+                        ids: [...(old[item.id]?.ids || []), id], manual: [...(old[item.id]?.manual || []), id],
+                      } }))
+                      selectModel(item, id)
+                    }} />
                 </div>
               )
             })}
           </div>
-          <Alert kind="info">测试连接使用已保存的配置。更改 Base URL 会解除旧密钥和环境变量绑定，请确认新地址可信。</Alert>
+          <Alert kind="info">获取模型只读取供应商列表。保存后可测试所选模型的对话权限。更换地址会解除原密钥绑定。</Alert>
         </div>
       )}
     </Modal>
