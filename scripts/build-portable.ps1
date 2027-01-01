@@ -1,7 +1,9 @@
-# Build a portable Windows folder for Vanguard CTF (no installer yet).
+﻿# Build a portable Windows folder for CUST CTF.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'release\VanguardCTF'
+$pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$version = if ($pkg.version) { [string]$pkg.version } else { '0.5.1' }
+$out = Join-Path $root 'release\CUSTCTF'
 
 # Build the React/TypeScript UI into host\ui\app before copying host sources.
 Push-Location -LiteralPath $root
@@ -19,16 +21,33 @@ if (Test-Path -LiteralPath $out) {
 }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-# 1. Electron runtime, renamed to the product executable.
+# 1. Electron runtime, renamed to CUSTCTF.exe with the university emblem icon when rcedit is available.
 $electronDist = Join-Path $root 'node_modules\electron\dist'
 if (!(Test-Path (Join-Path $electronDist 'electron.exe'))) {
     throw 'Electron binary is missing. Run: node node_modules\electron\install.js (set ELECTRON_MIRROR if needed)'
 }
 Copy-Item -Path (Join-Path $electronDist '*') -Destination $out -Recurse -Force
 $oldExe = Join-Path $out 'electron.exe'
-$newExe = Join-Path $out 'VanguardCTF.exe'
+$newExe = Join-Path $out 'CUSTCTF.exe'
 if (Test-Path $newExe) { Remove-Item -LiteralPath $newExe -Force }
-Rename-Item -LiteralPath $oldExe -NewName 'VanguardCTF.exe'
+Rename-Item -LiteralPath $oldExe -NewName 'CUSTCTF.exe'
+
+$icoPath = Join-Path $root 'host\assets\cust-emblem.ico'
+$rceditCandidates = @(
+    $env:RCEDIT_EXE,
+    (Join-Path $root 'build\rcedit-x64.exe')
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+if ($rceditCandidates.Count -gt 0 -and (Test-Path -LiteralPath $icoPath)) {
+    & $rceditCandidates[0] $newExe `
+        --set-icon $icoPath `
+        --set-version-string 'ProductName' 'CUST CTF' `
+        --set-version-string 'FileDescription' 'CUST CTF 解题工作台' `
+        --set-version-string 'CompanyName' 'Changchun University of Science and Technology' `
+        --set-file-version $version `
+        --set-product-version $version
+    if ($LASTEXITCODE -ne 0) { throw 'rcedit failed to stamp CUSTCTF.exe icon/version' }
+    Write-Output 'stamped CUSTCTF.exe with CUST emblem icon and PE metadata'
+}
 
 # 2. Application sources.
 $app = Join-Path $out 'resources\app'
@@ -81,12 +100,12 @@ if (Test-Path -LiteralPath $hostDst) {
 # 3. Browser-side React UMD files.
 $nm = Join-Path $app 'node_modules'
 New-Item -ItemType Directory -Force -Path $nm | Out-Null
-foreach ($pkg in 'react', 'react-dom', 'scheduler', 'loose-envify', 'js-tokens') {
-    $src = Join-Path $root "node_modules\$pkg"
+foreach ($pkgName in 'react', 'react-dom', 'scheduler', 'loose-envify', 'js-tokens') {
+    $src = Join-Path $root "node_modules\$pkgName"
     if (Test-Path -LiteralPath $src) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $nm $pkg) -Recurse -Force
+        Copy-Item -LiteralPath $src -Destination (Join-Path $nm $pkgName) -Recurse -Force
     }
 }
 
 Write-Output "portable build: $out"
-Write-Output "executable: $(Join-Path $out 'VanguardCTF.exe')"
+Write-Output "executable: $newExe"

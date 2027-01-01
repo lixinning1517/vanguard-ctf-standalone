@@ -193,22 +193,22 @@ npm run desktop
 
 # 构建免安装便携版
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
-# 产物：release\VanguardCTF\VanguardCTF.exe
+# 产物：release\CUSTCTF\CUSTCTF.exe
 
 # 构建安装包（先打包便携版，再压缩并嵌入安装器）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
-# 产物：dist\VanguardCTF-Setup-0.4.0.exe
+# 产物：dist\CUST-CTF-Setup-0.5.1.exe
 
 # 静默安装（可选）
-dist\VanguardCTF-Setup-0.4.0.exe /S /DIR=C:\path\to\VanguardCTF /NOSHORTCUT
+dist\CUST-CTF-Setup-0.5.1.exe /S /DIR=C:\path\to\CUSTCTF /NOSHORTCUT
 ```
 
 说明：
 - 同一台机器上 `ELECTRON_RUN_AS_NODE=1` 会让 Electron 被当成普通 Node 进程启动；如果从某些终端环境启动失败，先移除该环境变量。
 - 如果 Electron 二进制下载失败，可用镜像：
   `$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'; node node_modules\electron\install.js`
-- 安装器默认安装到 `%LOCALAPPDATA%\Programs\VanguardCTF`，创建桌面快捷方式、开始菜单项，并可选安装后启动。
-- 安装器安全约定：永不删除用户选择的目标目录。若选择的是非空普通文件夹，会自动安装到其下的 `VanguardCTF` 子目录；只有目标本身已是本程序安装目录时才原地覆盖，且在程序运行时拒绝覆盖。
+- 安装器默认安装到 `%LOCALAPPDATA%\Programs\CUSTCTF`，创建桌面快捷方式 `CUST CTF.lnk`、开始菜单项，并可选安装后启动。
+- 安装器安全约定：永不删除用户选择的目标目录。若选择的是非空普通文件夹，会自动安装到其下的 `CUSTCTF` 子目录；只有目标本身已是本程序安装目录时才原地覆盖，且在程序运行时拒绝覆盖。
 - 已验证：在精简 `PATH`（无系统 Python）下启动打包版/安装版，MCP 仍为 `ready=true, 28 tools`。
 
 ## PolarCTF 动态容器题（CTFd-Whale）
