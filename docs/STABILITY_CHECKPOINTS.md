@@ -29,3 +29,58 @@
 - 调用次数包含失败尝试。区分供应商上报、估算和未知，记录失败、超时和取消。缺少用量但有输出时，用含系统提示、历史消息及工具定义的请求估算。无用量也无输出时不虚构 Token。历史会话的未知来源无法补算。
 - 已跑类型检查、前端构建、security-test、session-persist-test、workspace-api-test、agent-no-step-limit-test、reliability-test、budget-test、ui-v2-test、ui-v2-controls-test。模拟 429、500、取消、超时、空响应、重复错误及累计阈值，重启核对统计与配置。
 - 未验证真实计费和真实供应商。金额、整轮时长上限、自动重试分类与上下文压缩未实现。
+
+## 0.5.0 · 内部回归候选
+
+### 源码定位和回退
+
+| 分支 | 固定提交 | 重点 |
+| --- | --- | --- |
+| checkpoints/v0.4.2 | 32f2b52562f92f390ece8a44dcf776c6ef801505 | 结果、会话、用量及凭据 |
+| checkpoints/v0.4.3 | 46445221fb79509ddce2995a8e4005e3776ef846 | 导入、三栏和执行记录 |
+| checkpoints/v0.4.4 | 0a70312fb2a2ab0ca6f33659d7fb54f50e6ddbc1 | 独立目录和只读预览 |
+| checkpoints/v0.4.5 | 6c6ebb3b6be04fbbc059fc8bae590e9b76df0ec0 | 请求统计和预算保护 |
+| checkpoints/v0.5.0 | 当前分支首个 0.5.0 提交 | 合成回归及 Windows 复测入口 |
+
+每个分支包含前一阶段的修改。为了保留当前工作树，可在仓库内用下列命令把某次提交单独检出。示例使用 0.4.3。
+
+```sh
+git fetch origin
+git worktree add --detach ../vanguard-review-043 46445221fb79509ddce2995a8e4005e3776ef846
+```
+
+检出只还原源码。不要让不同版本复用真实配置、会话目录和比赛文件。新版本写入的加密凭据和确认状态可能无法由旧版读取。测试使用独立临时目录。
+
+### 复测
+
+在检出的目录内安装锁定依赖，使用可运行 Electron 的图形会话。浏览器测试默认寻找 Windows Edge 或 macOS Chrome，其他安装位置用 EDGE_PATH 指定浏览器可执行文件。先退出其他 Vanguard 桌面实例。
+
+```sh
+npm ci
+npm run typecheck:web
+npm run build:web
+npm run test:stability
+```
+
+[测试入口](../host/mock/stability-suite.mjs) 只运行列出的合成脚本。使用临时数据目录和本地测试模式，不调用真实模型测试。终端打印测试输出目录，其中含 results.json、截图和分项日志。日志应保留在本机，分享前先移除路径和令牌。失败时退出码非零，部分执行和跳过需单独检查。
+
+### Windows 与内部试用待验清单
+
+- [ ] 在 Windows 同一用户下运行 [凭据回归](../host/mock/windows-vault-test.mjs)。合成凭据只保存一次，完全退出后再启动三次，逐次核对已保存标记、加密字段和输入框清空。不点测试连接。另测打包版升级和启动路径变化。
+- [ ] Windows 缩放 100%、125%、150% 下检查三栏、弹窗底部、暂停和停止按钮。未启用 WSL2 时检查安装区域默认折叠，禁止更改虚拟化配置。
+- [ ] 在旧版数据的脱敏副本上检查候选结果、分类、用量和中断恢复。两工作空间使用同名合成题，核对预览不会写入另一目录。后台执行限当前空间。
+- [ ] 在已配置的隔离测试机另验真实沙盒。当前合成套件不验证真实 Docker、WSL2 和系统隔离。
+- [ ] 协会小范围试用和长时间运行尚未进行。复测记录注明提交、系统、缩放、复现步骤和实际结果。使用合成数据，禁止真实密钥和比赛账号。
+
+### 本轮结果
+
+macOS、Node.js 24.22.3、Chrome 和开发版 Electron。类型检查、前端构建及脚本语法检查通过。构建有单个 JS 文件超过 500 kB 的提示。首轮旧生命周期测试仍按自动成功断言而失败。已补充候选、显式确认、人工确认来源三项断言，保留空闲后释放资源的检查。全套重跑共 18 组，16 组通过，0 组失败，1 组部分执行，1 组跳过。
+
+| 结果 | 脚本（省略 .mjs） |
+| --- | --- |
+| 通过 | security-test（5 个子测试）、reliability-test、session-persist-test、budget-test |
+| 通过 | workspace-api-test、workspace-migration-test、agent-no-step-limit-test |
+| 通过 | sandbox-lifecycle-test、sandbox-setup-test、tool-enhancement-test、mcp-skill-test |
+| 通过 | ui-v2-nomodel-test、ui-v2-controls-test、ui-v2-test、ui-sandbox-setup-test、electron-v2-smoke |
+| 部分执行 | sandbox-smoke-test 完成本地模拟和参数检查，跳过真实隔离验证 |
+| 跳过 | windows-vault-test 需要 Windows 实机 |

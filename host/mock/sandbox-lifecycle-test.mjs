@@ -176,12 +176,20 @@ try {
 
   let challenge = null
   let stateChallenge = null
+  let verified = false
   for (let i = 0; i < 300; i += 1) {
     await sleep(100)
     const ov = await call('/host/overview')
     challenge = ov.state.challenges.find(item => item.id === challengeId)
     stateChallenge = controller.state.challenges[challengeId]
     if (!stateChallenge) continue
+    if (!verified && stateChallenge.status === 'candidate' && !challenge?.solverRunning) {
+      assert(stateChallenge.candidateFlag === 'flag{synthetic_031_patch}', 'local candidate missing')
+      const result = await call('/ctf-plugin/api/challenge/verify', { method: 'POST', body: { challengeId, verdict: 'correct' } })
+      assert(result.ok, 'synthetic manual confirmation failed')
+      verified = true
+      continue
+    }
     if (stateChallenge.status !== 'solved') continue
     if (challenge?.solverRunning) continue
     if (!Array.isArray(stateChallenge.autoTriage?.unpackedFiles)) continue
@@ -192,7 +200,8 @@ try {
   }
   assert(stateChallenge?.autoTriage?.triage?.ok === true, 'triage_file should succeed')
   assert(stateChallenge.autoTriage.unpack?.ok === true, 'unpack_archive should succeed: ' + JSON.stringify(stateChallenge.autoTriage.unpack))
-  assert(stateChallenge.status === 'solved', 'synthetic flag should solve the local challenge; status=' + stateChallenge.status)
+  assert(verified && stateChallenge.status === 'solved' && stateChallenge.submissionStatus === 'user_confirmed',
+    'local result must require manual confirmation, got ' + stateChallenge.status)
 
   // --- automatic unpack payload collection + route/hint refresh ---------------
   const unpacked = stateChallenge.autoTriage.unpackedFiles
