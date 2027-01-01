@@ -29,6 +29,19 @@ function normRoot(input) {
   return { resolved, real }
 }
 
+// Resolve an existing ancestor too, so a new child through a symlink is checked before mkdir.
+function canonicalDestination(dir) {
+  try { return fs.realpathSync.native(dir) } catch (err) {
+    if (err.code !== 'ENOENT' || path.dirname(dir) === dir) throw err
+    return path.join(canonicalDestination(path.dirname(dir)), path.basename(dir))
+  }
+}
+
+function containsPath(parent, child) {
+  const rel = path.relative(parent, child)
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
+}
+
 function normalizeColor(value, fallback) {
   const raw = String(value ?? '').trim()
   return /^#[0-9a-fA-F]{6}$/.test(raw) ? raw.toLowerCase() : fallback
@@ -82,7 +95,7 @@ export class WorkspaceStore {
           color: normalizeColor(item.color, WORKSPACE_COLORS[0]),
           archived: Boolean(item.archived),
           createdAt: item.createdAt || nowIso(),
-          lastOpenedAt: item.lastOpenedAt || item.createdAt || nowIso(),
+          lastOpenedAt: item.lastOpenedAt === "" ? "" : item.lastOpenedAt || item.createdAt || nowIso(),
         })
       }
       this.data = {
@@ -165,8 +178,18 @@ export class WorkspaceStore {
   create({ name, root: rootInput, icon, color, activate = false } = {}) {
     let { resolved, real } = normRoot(rootInput)
     if (path.parse(resolved).root === resolved) throw new Error('不能直接把磁盘根目录作为工作空间')
+    const checkRoot = dir => {
+      if (path.parse(dir).root === dir) throw new Error('不能直接把磁盘根目录作为工作空间')
+      for (const ws of this.data.workspaces) {
+        if (containsPath(ws.root, dir) || containsPath(dir, ws.root)) {
+          throw new Error(`工作目录与「${ws.name}」重叠，请使用独立目录`)
+        }
+      }
+    }
+    checkRoot(canonicalDestination(resolved))
     fs.mkdirSync(resolved, { recursive: true })
     real = fs.realpathSync.native(resolved)
+    checkRoot(real)
     if (!fs.statSync(real).isDirectory()) throw new Error('本地工作目录必须是文件夹')
     const duplicate = this.findByRoot(real)
     if (duplicate) throw new Error(`这个目录已经属于工作空间「${duplicate.name}」`)
@@ -178,7 +201,7 @@ export class WorkspaceStore {
       color: normalizeColor(color, WORKSPACE_COLORS[this.data.workspaces.length % WORKSPACE_COLORS.length]),
       archived: false,
       createdAt: nowIso(),
-      lastOpenedAt: nowIso(),
+      lastOpenedAt: activate ? nowIso() : '',
     }
     this.data.workspaces.push(ws)
     if (activate) this.data.activeId = ws.id
@@ -254,7 +277,7 @@ export class WorkspaceStore {
 
   nextActiveAfter(excludeId) {
     return this.data.workspaces
-      .filter(item => !item.archived && item.id !== excludeId)
+      .filter(item => !item.archived && item.lastOpenedAt && item.id !== excludeId)
       .sort((a, b) => String(b.lastOpenedAt).localeCompare(String(a.lastOpenedAt)))[0] || null
   }
 }

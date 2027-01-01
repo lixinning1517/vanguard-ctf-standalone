@@ -55,7 +55,8 @@ function WorkspaceVisualPicker({ icon, color, onIcon, onColor }: { icon: string;
 }
 
 export function WorkspaceCreateModal({ mode, onClose }: { mode: 'create' | 'open'; onClose: () => void }) {
-  const { createWorkspace, notify } = useApp()
+  const { createWorkspace, notify, workspaces } = useApp()
+  const registerOnly = workspaces.some(ws => ws.switchLocked)
   const [name, setName] = useState('')
   const [root, setRoot] = useState('')
   const [icon, setIcon] = useState('folder')
@@ -82,10 +83,11 @@ export function WorkspaceCreateModal({ mode, onClose }: { mode: 'create' | 'open
         root: root.trim(),
         icon,
         color,
+        registerOnly,
         openExisting: mode === 'open',
       })
-      window.location.hash = '#/'
-      notify('success', mode === 'open' ? '已打开工作空间' : '工作空间已创建')
+      if (!registerOnly) window.location.hash = '#/'
+      notify('success', registerOnly ? '已加入侧栏，当前任务继续运行' : mode === 'open' ? '已打开工作空间' : '工作空间已创建')
       onClose()
     } catch (err) {
       setError(errorMessage(err))
@@ -106,12 +108,13 @@ export function WorkspaceCreateModal({ mode, onClose }: { mode: 'create' | 'open
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>取消</Button>
           <Button variant="primary" loading={busy} icon={mode === 'open' ? <FolderOpen size={15} /> : <Plus size={15} />} onClick={submit}>
-            {mode === 'open' ? '打开工作空间' : '创建工作空间'}
+            {registerOnly ? '加入侧栏' : mode === 'open' ? '打开工作空间' : '创建工作空间'}
           </Button>
         </>
       )}
     >
       <div className="form-stack">
+        {registerOnly ? <Alert kind="info">当前有任务运行。加入侧栏后可以浏览概览，任务结束后可切换。</Alert> : null}
         {error ? <Alert kind="error">{error}</Alert> : null}
         <Field
           label="本地工作目录"

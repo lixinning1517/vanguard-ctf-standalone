@@ -5053,3 +5053,6 @@ button:disabled {
   .composer-toolbar { flex-wrap: wrap; }
   .composer-tools-right { margin-left: auto; }
 }
+
+.workspace-summary-line { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.workspace-summary-line .muted { flex: none; }

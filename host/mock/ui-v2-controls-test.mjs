@@ -90,6 +90,13 @@ try {
     const card = [...document.querySelectorAll('.challenge-card')].find(item => item.textContent?.includes('SlowPwn'))
     return card?.textContent?.includes('运行中')
   }, null, { timeout: 15000 })
+  await page.locator('.new-workspace-btn').click()
+  const add = page.getByRole('dialog')
+  await add.locator('input[spellcheck="false"]').first().fill(root + '-preview')
+  await add.getByRole('button', { name: '加入侧栏' }).click()
+  await page.locator('.workspace-main').filter({ hasText: '-preview' }).click()
+  await page.getByRole('dialog', { name: /只读概览/ }).waitFor()
+  await page.keyboard.press('Escape')
   await slowCard.click()
   await page.locator('.session-page').waitFor({ timeout: 15000 })
   await page.locator('.session-header .status-badge').filter({ hasText: '运行中' }).waitFor({ timeout: 15000 })
@@ -164,7 +171,7 @@ try {
 } finally {
   await browser.close().catch(() => {})
   await host?.close().catch(() => {})
-  for (const dir of [home, root, rootDelete]) {
+  for (const dir of [home, root, rootDelete, root + '-preview']) {
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* ignore */ }
   }
 }

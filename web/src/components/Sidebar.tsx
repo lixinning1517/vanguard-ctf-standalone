@@ -6,11 +6,11 @@ import {
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { openWorkspaceDirectory } from '../desktop'
-import { statusTextForSummary } from '../format'
+import { STATUS_META, formatTokens, statusTextForSummary } from '../format'
 import { useApp } from '../store/AppStore'
 import { usePersistentState } from '../hooks'
 import type { Workspace } from '../types'
-import { ConfirmDialog, DropdownMenu, IconButton, Spinner } from './ui'
+import { Modal, ConfirmDialog, DropdownMenu, IconButton, Spinner } from './ui'
 import { StatusDot, WorkspaceGlyph } from './status'
 
 interface SidebarProps {
@@ -35,6 +35,9 @@ export function Sidebar({
   const [expanded, setExpanded] = usePersistentState<string[]>('vanguard-expanded-workspaces', [])
   const [showArchived, setShowArchived] = usePersistentState('vanguard-show-archived', false)
   const [busyWorkspace, setBusyWorkspace] = useState<string | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const preview = workspaces.find(ws => ws.id === previewId)
+  const locked = workspaces.some(ws => ws.switchLocked)
   const [archiveTarget, setArchiveTarget] = useState<Workspace | null>(null)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const dragRef = useRef({ active: false, startX: 0, startWidth: width })
@@ -88,6 +91,7 @@ export function Sidebar({
       onNavigateHome()
       return
     }
+    if (locked) return setPreviewId(workspace.id)
     if (busyWorkspace) return
     setBusyWorkspace(workspace.id)
     try {
@@ -108,6 +112,7 @@ export function Sidebar({
     if (busyWorkspace) return
     try {
       if (workspace.id !== activeId) {
+        if (locked) return setPreviewId(workspace.id)
         setBusyWorkspace(workspace.id)
         await activateWorkspace(workspace.id)
       }
@@ -217,6 +222,7 @@ export function Sidebar({
               const isActive = workspace.id === activeId
               const challenges = workspace.challenges || []
               const menuItems = [
+                { label: '查看概览', icon: <PanelLeftOpen size={14} />, onSelect: () => setPreviewId(workspace.id) },
                 { label: '工作空间设置', icon: <Settings2 size={14} />, onSelect: () => onOpenWorkspaceSettings(workspace) },
                 { label: '打开本地目录', icon: <FolderOpen size={14} />, onSelect: () => { void openDirectory(workspace) } },
                 { label: '归档工作空间', icon: <Archive size={14} />, separatorBefore: true, onSelect: () => setArchiveTarget(workspace) },
@@ -331,6 +337,22 @@ export function Sidebar({
         <div className="sidebar-resizer" onMouseDown={startResize} title="拖动调整侧边栏宽度" />
       </aside>
 
+      {preview ? (
+        <Modal title={`${preview.name} · 只读概览`} onClose={() => setPreviewId(null)}
+          description={locked ? '当前任务仍在运行，结束后可切换工作空间。' : preview.root}>
+          {preview.loadError ? <p className="tree-error">{preview.loadError}</p> : (
+            <>
+              <p className="muted">已解决 {preview.counts?.solved ?? 0} / {preview.counts?.total ?? 0} 题 · {formatTokens(preview.usage?.totalTokens ?? 0)} Token</p>
+              {preview.challenges?.map(ch => (
+                <p key={ch.id} className="workspace-summary-line">
+                  <span>{ch.category} · {ch.title}</span>
+                  <span className="muted">{STATUS_META[statusTextForSummary(ch)].label}</span>
+                </p>
+              ))}
+            </>
+          )}
+        </Modal>
+      ) : null}
       {archiveTarget ? (
         <ConfirmDialog
           title={`归档工作空间「${archiveTarget.name}」`}

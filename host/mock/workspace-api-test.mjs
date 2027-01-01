@@ -82,6 +82,13 @@ try {
   await new Promise(resolve => setTimeout(resolve, 120))
   const blocked = await call('/host/workspaces/create', { method: 'POST', body: { name: 'Beta', root: rootB } })
   if (blocked.status !== 409 || blocked.data.code !== 'tasks_running') throw new Error('switch while running should be blocked: ' + JSON.stringify(blocked))
+  const nested = path.join(rootA, 'nested')
+  const invalid = await call('/host/workspaces/create', { method: 'POST', body: { root: nested, registerOnly: true } })
+  if (invalid.status < 400 || fs.existsSync(nested)) throw new Error('nested workspace created')
+  const registered = await call('/host/workspaces/create', { method: 'POST', body: { name: 'Beta', root: rootB, registerOnly: true } })
+  if (registered.status !== 200 || registered.data.activeId !== wsA || !registered.data.workspaces.some(ws => ws.id === wsA && ws.switchLocked)) throw new Error('registration changed active workspace')
+  const denied = await call('/host/workspaces/activate', { method: 'POST', body: { id: registered.data.workspace.id } })
+  if (denied.status !== 409 || fs.existsSync(path.join(rootB, '.ctf'))) throw new Error('activated B while A was running')
   const stillA = await call('/host/overview')
   if (stillA.data.activeWorkspace?.id !== wsA) throw new Error('active workspace changed despite refusal')
   const runningChallenge = stillA.data.state.challenges.find(item => item.id === idA)
@@ -114,7 +121,7 @@ try {
   if (!events.some(item => item.event === 'ready') || !events.some(item => item.event === 'state')) throw new Error('host SSE did not deliver ready/state events')
 
   await call('/host/challenge/stop', { method: 'POST', body: { challengeId: idA, mode: 'pause' } })
-  const createB = await call('/host/workspaces/create', { method: 'POST', body: { name: 'Beta', root: rootB, icon: 'flag' } })
+  const createB = await call('/host/workspaces/create', { method: 'POST', body: { name: 'Beta', root: rootB, openExisting: true } })
   if (createB.status !== 200) throw new Error('create workspace B failed: ' + JSON.stringify(createB))
   const wsB = createB.data.workspace.id
   const challengeB = await call('/host/challenge/create', {

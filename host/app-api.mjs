@@ -257,6 +257,7 @@ export function createAppApi({ context, home, json, readBody }) {
     return {
       ...ws,
       active,
+      switchLocked: active && runningInfo().count > 0,
       loadError,
       challenges,
       archivedCount,
@@ -362,13 +363,15 @@ export function createAppApi({ context, home, json, readBody }) {
   }
 
   async function createWorkspace(body) {
-    const blocked = await switchBlocked()
+    const registerOnly = body.registerOnly === true
+    const blocked = registerOnly ? null : await switchBlocked()
     if (blocked) throw Object.assign(new Error(blocked.error), { statusCode: 409, info: blocked })
     const previous = store.active()
     if (body.openExisting) {
       const existing = store.findByRoot(body.root)
       if (existing) {
         if (existing.archived) throw Object.assign(new Error('该工作空间已归档，请先恢复后再打开'), { statusCode: 409 })
+        if (registerOnly) return existing
         if (existing.id === store.activeId()) {
           store.touch(existing.id)
           return existing
@@ -383,6 +386,7 @@ export function createAppApi({ context, home, json, readBody }) {
       color: body.color,
       activate: false,
     })
+    if (registerOnly) return ws
     try {
       await activateWorkspace(ws)
       store.setActive(ws.id)
@@ -566,7 +570,7 @@ export function createAppApi({ context, home, json, readBody }) {
       try {
         const body = await readBody(req)
         const ws = await createWorkspace(body)
-        json(res, 200, { ok: true, workspace: ws, ...listWorkspaces(), activeId: ws.id })
+        json(res, 200, { ok: true, workspace: ws, ...listWorkspaces() })
       } catch (error) {
         json(res, error?.statusCode || 400, { ok: false, error: error?.message || String(error), ...(error?.info || {}) })
       }

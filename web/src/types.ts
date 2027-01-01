@@ -113,6 +113,7 @@ export interface Workspace {
   createdAt: string
   lastOpenedAt: string
   active?: boolean
+  switchLocked?: boolean
   loadError?: string
   archivedCount?: number
   challenges?: WorkspaceChallengeSummary[]
@@ -144,6 +145,7 @@ export interface WorkspaceCreateInput {
   icon?: string
   color?: string
   openExisting?: boolean
+  registerOnly?: boolean
 }
 
 export interface TimelineUser {
