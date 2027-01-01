@@ -80,10 +80,16 @@ export function SessionPanels({
   onEdit: () => void
   onOpenDirectory: () => void
 }) {
-  const { notify } = useApp()
+  const { notify, settings } = useApp()
   const status = deriveStatus(challenge)
   const meta = STATUS_META[status]
   const usage = challenge.usage || snapshot?.usage || { modelCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, activeMs: 0 }
+  const stats = usage.requestStats
+  const sessionLimit = settings?.limits?.sessionTokens || 0
+  const workspaceLimit = settings?.limits?.workspaceTokens || 0
+  const budgetMessage = (used: number, limit: number) => limit
+    ? `${formatNumber(limit)} Token${used >= limit ? ' · 已到上限' : used >= limit * 0.8 ? ' · 已用超过 80%' : ''}`
+    : used >= 1e6 ? '已用至少 100 万 Token，建议设置上限' : '仅提醒'
   const liveUsage = { ...usage, running: challenge.solverRunning }
   const duration = useLiveDuration(liveUsage)
   const model = snapshot?.model || challenge.currentModel
@@ -318,6 +324,12 @@ export function SessionPanels({
               <dl className="meta-list usage-meta">
                 <MetaRow label="当前模型">{model ? `${model.provider} / ${model.model}` : '未启动会话'}</MetaRow>
                 <MetaRow label="会话状态">{challenge.solverRunning ? '运行中，计数持续累加' : snapshot?.running ? '运行中' : '空闲'}</MetaRow>
+                {stats && <>
+                  <MetaRow label="用量来源">接口 {stats.reported} 次 · 估算 {stats.estimated} 次 · 待定或未知 {Math.max(0, usage.modelCalls - stats.reported - stats.estimated)} 次</MetaRow>
+                  <MetaRow label="请求异常">失败 {stats.failed} · 超时 {stats.timedOut} · 取消 {stats.cancelled}</MetaRow>
+                  <MetaRow label="最近结算">{stats.updatedAt ? formatDateTime(stats.updatedAt) : '暂无'}</MetaRow>
+                </>}
+                <MetaRow label="会话上限">{budgetMessage(usage.totalTokens, sessionLimit)}</MetaRow>
                 <MetaRow label="统计范围">该题独立 Agent 会话的累计用量，不会因重启或切换工作空间而重置</MetaRow>
               </dl>
             </Section>
@@ -329,14 +341,14 @@ export function SessionPanels({
                 <div><span>累计活跃时长</span><strong>{formatClock(workspaceUsage?.sessions === 1 && challenge.usage && workspaceUsage?.activeMs === challenge.usage.activeMs ? duration : workspaceUsage?.activeMs)}</strong></div>
                 <div><span>会话数量</span><strong>{formatNumber(workspaceUsage?.sessions)}</strong></div>
               </div>
-              <p className="panel-note">工作空间累计来自该工作空间下所有 Agent 会话（包括理论题和报告等高级工作台会话），只统计真实产生的用量。</p>
+              <p className="panel-note">工作空间累计来自该工作空间下所有 Agent 会话（包括理论题和报告等高级工作台会话），含估算。上限 {budgetMessage(workspaceUsage?.totalTokens || 0, workspaceLimit)}。</p>
             </Section>
 
             <Section title="统计口径">
               <ul className="usage-notes">
                 <li>优先使用模型接口返回的 <code>usage</code>（输入、输出 Token）；未返回时按输入/输出字符数 ÷ 4 估算。</li>
                 <li>活跃时长累计模型调用与工具执行时间，空闲等待不计入。</li>
-                <li>不设强制预算，不会因为用量自动中断任务。</li>
+                <li>可在模型设置里设定累计上限。达到后暂停后续请求，已发出的请求可能超额。</li>
               </ul>
             </Section>
           </div>

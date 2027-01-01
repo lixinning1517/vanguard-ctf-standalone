@@ -102,6 +102,7 @@ export function ToolCallCard({ tool }: { tool: TimelineTool }) {
 function reasonText(reason: any): { text: string; tone: 'ok' | 'error' | 'muted' } {
   if (!reason) return { text: '本轮结束', tone: 'muted' }
   if (reason.kind === 'completed') return { text: reason.note === 'max_steps' ? '达到单轮最大步骤数，本轮结束' : reason.note === 'truncated' ? '输出达到长度上限，本轮结束' : '本轮完成', tone: 'ok' }
+  if (reason.kind === 'paused') return { text: reason.note || '已暂停', tone: 'error' }
   if (reason.kind === 'aborted') return { text: '本轮已中止', tone: 'muted' }
   if (reason.kind === 'error') return { text: `模型错误：${reason.error?.message || reason.error?.shortMessage || '未知错误'}`, tone: 'error' }
   return { text: String(reason.kind || '本轮结束'), tone: 'muted' }

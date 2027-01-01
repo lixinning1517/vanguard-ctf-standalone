@@ -1168,6 +1168,16 @@ export class CtfController {
     const role = this.roleFor(sessionId)
     if (!role) return
     const curModel = this.liveSessionModel(sessionId)
+    if (data?.reason?.kind === 'paused') {
+      if (role.kind === 'challenge-solver') {
+        const ch = this.state.challenges?.[role.challengeId]
+        if (ch?.solverSessionId === sessionId && !['solved', 'candidate'].includes(ch.status)) {
+          ch.error = data.reason.note
+          this.stopChallenge(ch.id)
+        }
+      }
+      return
+    }
     const errInfo = classifyTurnError(data?.reason)
     if (errInfo) {
       const prov = curModel?.provider || ''

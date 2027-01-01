@@ -14,6 +14,7 @@ export interface Attachment {
 }
 
 export interface UsageValues {
+  requestStats?: { reported: number; estimated: number; failed: number; timedOut: number; cancelled: number; updatedAt?: string }
   modelCalls: number
   inputTokens: number
   outputTokens: number
@@ -327,6 +328,7 @@ export interface ProviderInfo {
 }
 
 export interface ModelSettings {
+  limits: { sessionTokens: number; workspaceTokens: number; timeoutSeconds: number }
   default: ModelSelection
   providers: ProviderInfo[]
 }

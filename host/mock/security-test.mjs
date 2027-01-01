@@ -164,6 +164,10 @@ test('P0-03 provider change is confirmed, atomic, audited and never inherits dis
   const llm = host.context.llm
   const old = llm.provider('deepseek').baseURL
   const route = '/host/settings/model'
+  assert.equal((await post(route, { limits: { sessionTokens: -1 } })).status, 400)
+  assert.equal((await post(route, { limits: { timeoutSeconds: 0 } })).status, 400)
+  assert.equal((await post(route, { limits: { sessionTokens: 800, workspaceTokens: 1300 } })).status, 200)
+  assert.equal(JSON.parse(fs.readFileSync(host.configFile, 'utf8')).limits.workspaceTokens, 1300)
   const edit = { id: 'deepseek', baseURL: 'http://127.0.0.1:9/v1' }
   const secret = 'synthetic-disk-key'
   assert.equal((await post(route, { providers: [{ id: 'deepseek', apiKey: secret }] })).status, 200)

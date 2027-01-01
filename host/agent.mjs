@@ -291,6 +291,7 @@ export class Agent {
     this._step = 0
     this._lastUsage = null
     this._modelCalls = 0
+    this._requestStats = { reported: 0, estimated: 0, failed: 0, timedOut: 0, cancelled: 0, updatedAt: null }
     this._totalTokens = 0
     this._inputTokens = 0
     this._outputTokens = 0
@@ -329,6 +330,7 @@ export class Agent {
 
   resetBudget() {
     this._modelCalls = 0
+    this._requestStats = { reported: 0, estimated: 0, failed: 0, timedOut: 0, cancelled: 0, updatedAt: null }
     this._totalTokens = 0
     this._inputTokens = 0
     this._outputTokens = 0
@@ -352,6 +354,7 @@ export class Agent {
       timeline: this._timeline.slice(-1500),
       eventSeq: this._eventSeq,
       usage: {
+        requestStats: { ...this._requestStats },
         modelCalls: this._modelCalls,
         inputTokens: this._inputTokens,
         outputTokens: this._outputTokens,
@@ -386,6 +389,14 @@ export class Agent {
     if (data.appWorkspaceId) this.appWorkspaceId = String(data.appWorkspaceId)
     if (typeof data.workingDir === 'string' && data.workingDir) this.workingDir = data.workingDir
     if (data.usage && typeof data.usage === 'object') {
+      for (const key of ['reported', 'estimated', 'failed', 'timedOut', 'cancelled']) {
+        const count = data.usage.requestStats?.[key]
+        if (Number.isSafeInteger(count) && count > 0) this._requestStats[key] = count
+      }
+      this._requestStats.updatedAt = data.usage.requestStats?.updatedAt || null
+      this._modelCalls = Number(data.usage.modelCalls) || 0
+      this._totalTokens = Number(data.usage.totalTokens) || 0
+      this._activeMs = Number(data.usage.activeMs) || 0
       this._inputTokens = Number(data.usage.inputTokens) || 0
       this._outputTokens = Number(data.usage.outputTokens) || 0
     }
@@ -490,6 +501,7 @@ export class Agent {
       outputTokens: this._outputTokens,
       totalTokens: this._totalTokens,
       activeMs,
+      requestStats: { ...this._requestStats },
       running: this.status === 'running',
     }
   }
@@ -1010,6 +1022,133 @@ export class Agent {
     return `未知工具：${name}`
   }
 
+  _limitReached() {
+    const limits = this.host.llm.config?.limits
+    if (limits?.sessionTokens && this._totalTokens >= limits.sessionTokens) return '本题累计 Token 已达到上限'
+    if (limits?.workspaceTokens) {
+      const id = this.host.resolveAppWorkspaceId(this)
+      if (!id) return '无法确认工作空间归属，已暂停以保护预算'
+      let total = 0
+      for (const agent of this.host.agents.list()) {
+        if (this.host.resolveAppWorkspaceId(agent) === id) total += agent.usageSnapshot().totalTokens
+      }
+      if (total >= limits.workspaceTokens) return '工作空间累计 Token 已达到上限'
+    }
+    return ''
+  }
+
+  _recordUsage(usage, inputChars, text, calls) {
+    const validTokens = raw => Number.isSafeInteger(Number(raw)) && Number(raw) > 0 ? Number(raw) : 0
+    let inputTokens = 0
+    let outputTokens = 0
+    let callTokens = 0
+    if (usage && typeof usage === 'object') {
+      const total = validTokens(usage.total_tokens)
+      const prompt = validTokens(usage.prompt_tokens)
+      const completion = validTokens(usage.completion_tokens)
+      inputTokens = prompt
+      outputTokens = completion
+      callTokens = total || (prompt + completion)
+    }
+    let outputChars = text.length
+    for (const call of calls.values()) outputChars += (call.arguments || '').length + (call.name || '').length
+    if (!callTokens && !outputChars) return
+    if (!callTokens) {
+      this._requestStats.estimated += 1
+      inputTokens = Math.ceil(inputChars / 4)
+      outputTokens = Math.ceil(outputChars / 4)
+      callTokens = inputTokens + outputTokens
+    } else {
+      this._requestStats.reported += 1
+    }
+    if (inputTokens + outputTokens !== callTokens) {
+      // Some providers report only prompt/completion or only a total; keep the split and total consistent.
+      if (!inputTokens && !outputTokens) {
+        const ratio = inputChars / Math.max(1, inputChars + outputChars)
+        inputTokens = Math.round(callTokens * ratio)
+        outputTokens = Math.max(0, callTokens - inputTokens)
+      } else if (!inputTokens) {
+        inputTokens = Math.max(0, callTokens - outputTokens)
+      } else if (!outputTokens) {
+        outputTokens = Math.max(0, callTokens - inputTokens)
+      }
+      if (inputTokens + outputTokens !== callTokens) {
+        const ratio = callTokens / Math.max(1, inputTokens + outputTokens)
+        inputTokens = Math.round(inputTokens * ratio)
+        outputTokens = Math.max(0, callTokens - inputTokens)
+      }
+    }
+    this._inputTokens += inputTokens
+    this._outputTokens += outputTokens
+    this._totalTokens += callTokens
+  }
+
+  async _readResponse(step) {
+    const textParts = { system: this._systemPrompt(), messages: this._history, tools: this._toolSpecs() }
+    const inputChars = JSON.stringify(textParts).length
+    const timeout = AbortSignal.timeout((this.host.llm.config?.limits?.timeoutSeconds ?? 180) * 1000)
+    const signal = AbortSignal.any([this._abort.signal, timeout])
+    const calls = new Map()
+    let text = ''
+    let usage = null
+    let finish = null
+    this._streamText = ''
+    this._modelCalls++
+    this._emitSessionEvent('usage/updated', {})
+    try {
+      const stream = this.host.llm.stream(this._model, {
+        ...textParts,
+        reasoningEffort: this._model.reasoningEffort,
+        maxTokens: this.host.maxTokensPerCall || undefined,
+        signal,
+      })
+      for await (const chunk of stream) {
+        if (!chunk) continue
+        if (chunk.type === 'text-delta' && chunk.text) {
+          text += chunk.text
+          this._streamText = text
+          this._emitSessionEvent('llm/delta', { text: chunk.text, step })
+        } else if (chunk.type === 'usage') {
+          usage = chunk.usage
+        } else if (chunk.type === 'tool-call-delta') {
+          const index = Number.isInteger(chunk.index) ? chunk.index : 0
+          const acc = calls.get(index) || { index, id: '', name: '', arguments: '' }
+          if (chunk.id) acc.id = chunk.id
+          if (chunk.name && !acc.name) acc.name = chunk.name
+          if (chunk.arguments) acc.arguments += chunk.arguments
+          calls.set(index, acc)
+        } else if (chunk.type === 'finish') {
+          finish = chunk.reason || null
+        }
+      }
+      signal.throwIfAborted()
+      if (finish?.kind === 'error') this._requestStats.failed++
+      else if (finish?.kind === 'aborted') this._requestStats.cancelled++
+      else if (!text.trim() && !calls.size) {
+        this._requestStats.failed++
+        finish = { kind: 'paused', note: '模型未返回内容，已暂停' }
+      }
+      return { text, calls, finish }
+    } catch (error) {
+      if (this._abort.signal.aborted) {
+        this._requestStats.cancelled++
+        return { finish: { kind: 'aborted' } }
+      }
+      if (timeout.aborted) {
+        this._requestStats.timedOut++
+        return { finish: { kind: 'paused', note: '模型请求超时，已暂停' } }
+      }
+      this._requestStats.failed++
+      throw error
+    } finally {
+      this._lastUsage = usage
+      this._recordUsage(usage, inputChars, text, calls)
+      this._requestStats.updatedAt = this._now()
+      this._streamText = ''
+      this._emitSessionEvent('usage/updated', {})
+    }
+  }
+
   async _runTurn(message) {
     const userText = typeof message === 'string' ? message : textOf(message.content ?? message)
     this._history.push({ role: 'user', content: userText })
@@ -1033,6 +1172,8 @@ export class Agent {
       const stepLimit = Number.isFinite(configuredStepLimit) && configuredStepLimit > 0
         ? Math.floor(configuredStepLimit)
         : 0
+      let lastFailure = ''
+      let failures = 0
       for (let step = 1; ; step++) {
         if (stepLimit > 0 && step > stepLimit) {
           reason = { kind: 'completed', note: 'max_steps' }
@@ -1040,80 +1181,10 @@ export class Agent {
         }
         this._step = step
         if (this._abort.signal.aborted) { reason = { kind: 'aborted' }; break }
-        let text = ''
-        const calls = new Map()
-        let finish = null
-        let usage = null
-        const inputChars = JSON.stringify(this._history).length
-        this._streamText = ''
-        const stream = this.host.llm.stream(this._model, {
-          system: this._systemPrompt(),
-          messages: this._history,
-          tools: this._toolSpecs(),
-          reasoningEffort: this._model.reasoningEffort,
-          maxTokens: this.host.maxTokensPerCall || undefined,
-          signal: this._abort.signal,
-        })
-        for await (const chunk of stream) {
-          if (!chunk) continue
-          if (chunk.type === 'text-delta' && chunk.text) {
-            text += chunk.text
-            this._streamText = text
-            this._emitSessionEvent('llm/delta', { text: chunk.text, step })
-          } else if (chunk.type === 'usage') {
-            usage = chunk.usage
-          } else if (chunk.type === 'tool-call-delta') {
-            const index = Number.isInteger(chunk.index) ? chunk.index : 0
-            const acc = calls.get(index) || { index, id: '', name: '', arguments: '' }
-            if (chunk.id) acc.id = chunk.id
-            if (chunk.name && !acc.name) acc.name = chunk.name
-            if (chunk.arguments) acc.arguments += chunk.arguments
-            calls.set(index, acc)
-          } else if (chunk.type === 'finish') {
-            finish = chunk.reason || null
-          }
-        }
-        this._lastUsage = usage
-        this._modelCalls += 1
-        let inputTokens = 0
-        let outputTokens = 0
-        let callTokens = 0
-        if (usage && typeof usage === 'object') {
-          const total = Number(usage.total_tokens ?? 0) || 0
-          const prompt = Number(usage.prompt_tokens ?? 0) || 0
-          const completion = Number(usage.completion_tokens ?? 0) || 0
-          inputTokens = prompt
-          outputTokens = completion
-          callTokens = total || (prompt + completion)
-        }
-        let outputChars = text.length
-        for (const call of calls.values()) outputChars += (call.arguments || '').length + (call.name || '').length
-        if (!callTokens) {
-          inputTokens = Math.ceil(inputChars / 4)
-          outputTokens = Math.ceil(outputChars / 4)
-          callTokens = inputTokens + outputTokens
-        } else if (callTokens && inputTokens + outputTokens !== callTokens) {
-          // Some providers report only prompt/completion or only a total; keep the split and total consistent.
-          if (!inputTokens && !outputTokens) {
-            const ratio = inputChars / Math.max(1, inputChars + outputChars)
-            inputTokens = Math.round(callTokens * ratio)
-            outputTokens = Math.max(0, callTokens - inputTokens)
-          } else if (!inputTokens) {
-            inputTokens = Math.max(0, callTokens - outputTokens)
-          } else if (!outputTokens) {
-            outputTokens = Math.max(0, callTokens - inputTokens)
-          }
-          if (inputTokens + outputTokens !== callTokens) {
-            const ratio = callTokens / Math.max(1, inputTokens + outputTokens)
-            inputTokens = Math.round(inputTokens * ratio)
-            outputTokens = Math.max(0, callTokens - inputTokens)
-          }
-        }
-        this._inputTokens += inputTokens
-        this._outputTokens += outputTokens
-        this._totalTokens += callTokens
-        this._emitSessionEvent('usage/updated', {})
-        this._streamText = ''
+        const limit = this._limitReached()
+        if (limit) { reason = { kind: 'paused', note: limit }; break }
+        const { text, calls, finish } = await this._readResponse(step)
+        if (finish?.kind === 'paused') { reason = finish; break }
         if (finish?.kind === 'aborted' || this._abort.signal.aborted) { reason = { kind: 'aborted' }; break }
         if (finish?.kind === 'error') {
           reason = { kind: 'error', error: finish.error || finish.failure || { message: '模型请求失败' } }
@@ -1181,11 +1252,19 @@ export class Agent {
             },
           })
           const startedAt = Date.now()
-          const result = prefix + await this._executeTool(call.function.name, args, rawArgs)
+          const result = reason || this._abort.signal.aborted
+            ? '工具执行被取消'
+            : prefix + await this._executeTool(call.function.name, args, rawArgs)
           const addNudge = Boolean(stallNudge) && call.id === lastCallId
           const content = truncate(result, 30000) + (addNudge ? '\n' + stallNudge : '')
           const isError = /^工具执行失败：|^参数解析失败：|^工具执行被取消|^命令超时|^工具返回错误：/m.test(result)
             || /^退出码 [1-9]\d*/m.test(result)
+          const failure = isError ? call.function.name + '\n' + result.slice(0, 512) : ''
+          failures = failure ? (failure === lastFailure ? failures + 1 : 1) : 0
+          lastFailure = failure
+          if (!reason && !this._abort.signal.aborted && failures >= 3) {
+            reason = { kind: 'paused', note: '同一工具连续三次返回相同错误，已暂停' }
+          }
           const durationMs = Date.now() - startedAt
           const finishedAt = this._now()
           this._emitSessionEvent('tool/result', {
@@ -1212,6 +1291,7 @@ export class Agent {
           }
           this._history.push({ role: 'tool', tool_call_id: call.id, content })
         }
+        if (reason) break
         try { this.host.saveSession?.(this) } catch { /* ignore */ }
       }
       if (!reason) reason = { kind: 'completed' }
@@ -1233,6 +1313,7 @@ export class Agent {
         this._activeMs += Date.now() - this._turnStartedAt
         this._turnStartedAt = 0
       }
+      if (reason?.kind === 'paused' || reason?.kind === 'aborted') this._queue.length = 0
       this._abort = null
       this._streamText = ''
       this._emitSessionEvent('turn/end', {

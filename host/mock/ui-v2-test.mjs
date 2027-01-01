@@ -230,6 +230,7 @@ try {
   await page.getByRole('tab', { name: '用量' }).click()
   await page.getByText('总 Token 消耗', { exact: true }).waitFor({ timeout: 10000 })
   await page.locator('.usage-tile').first().locator('strong').filter({hasText: /^5$/}).waitFor({timeout:5000})
+  await page.getByText(/接口 5 次/).waitFor({ timeout: 5000 })
   await shot('07-session-usage-dark.png')
 
   // Live follow-up message through SSE.
@@ -315,6 +316,11 @@ try {
   await page.locator('.sidebar-nav-item').filter({ hasText: '模型设置' }).click()
   m = await modal()
   await m.locator('.provider-card').first().waitFor({ timeout: 10000 })
+  await m.getByText('会话预算与超时').click()
+  await m.locator('input[type=number]').first().fill('900000')
+  await m.getByRole('button', { name: '保存模型配置' }).click()
+  await m.getByText(/模型配置已保存/).first().waitFor({ timeout: 5000 })
+  if (host.context.llm.config.limits.sessionTokens !== 900000) throw new Error('session budget not saved')
   await shot('13-model-settings-dark.png')
   await m.locator('.modal-foot').getByRole('button', { name: '关闭', exact: true }).click()
   await page.locator('.modal').waitFor({ state: 'hidden', timeout: 10000 })

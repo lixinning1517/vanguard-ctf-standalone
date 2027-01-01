@@ -69,6 +69,21 @@ function normalizeProvider(raw, fallback) {
   }
 }
 
+export function normalizeLimits(raw = {}) {
+  const read = (key, fallback, min, max) => {
+    const value = raw[key] === undefined ? fallback : raw[key]
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new Error(`${key} 需要填写 ${min} 到 ${max} 之间的整数`)
+    }
+    return value
+  }
+  return {
+    sessionTokens: read('sessionTokens', 0, 0, 1e9),
+    workspaceTokens: read('workspaceTokens', 0, 0, 1e9),
+    timeoutSeconds: read('timeoutSeconds', 180, 1, 3600),
+  }
+}
+
 export function ensureConfig(home, vault) {
   const file = path.join(home, 'providers.json')
   let stored = null
@@ -105,7 +120,7 @@ export function ensureConfig(home, vault) {
   if (!providers.some(p => p.id === defaultSelection.provider)) defaultSelection.provider = providers[0].id
   const prov = providers.find(p => p.id === defaultSelection.provider)
   if (!prov.models.some(m => m.id === defaultSelection.model)) defaultSelection.model = prov.models[0]?.id ?? ''
-  const config = { default: defaultSelection, providers }
+  const config = { default: defaultSelection, providers, limits: normalizeLimits(stored?.limits) }
   if (!stored) {
     saveConfig(home, config, vault)
   }

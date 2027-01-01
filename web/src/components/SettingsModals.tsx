@@ -12,6 +12,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(!cachedSettings)
   const [providerId, setProviderId] = useState(cachedSettings?.default.provider || '')
   const [modelId, setModelId] = useState(cachedSettings?.default.model || '')
+  const [limits, setLimits] = useState<ModelSettings['limits'] | null>(null)
   const [keys, setKeys] = useState<Record<string, string>>({})
   const [baseURLs, setBaseURLs] = useState<Record<string, string>>({})
   const [clearKeys, setClearKeys] = useState<Set<string>>(new Set())
@@ -37,6 +38,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const models = provider?.models || []
   const dirty = Boolean(data) && (
     providerId !== data?.default.provider || modelId !== data?.default.model
+    || (limits !== null && JSON.stringify(limits) !== JSON.stringify(data?.limits))
     || Object.values(keys).some(value => value.trim()) || clearKeys.size > 0
     || Object.entries(baseURLs).some(([id, value]) => value !== data?.providers.find(item => item.id === id)?.baseURL)
   )
@@ -66,6 +68,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
         })),
         default: { provider: providerId, model: modelId },
+        limits: limits ?? data.limits,
       }
       const changed = payload.providers.filter(item => item.baseURL !== item.confirmPreviousBaseURL)
       if (changed.length) {
@@ -149,6 +152,19 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
             </Field>
           </div>
 
+          <details className="form-extra">
+            <summary>会话预算与超时</summary>
+            <div className="form-grid three">
+              {(['sessionTokens', 'workspaceTokens', 'timeoutSeconds'] as const).map(key => (
+                <Field key={key} label={{sessionTokens: '单会话 Token', workspaceTokens: '工作空间 Token', timeoutSeconds: '请求超时（秒）'}[key]}>
+                  <TextInput type="number" min={key === 'timeoutSeconds' ? 1 : 0} max={key === 'timeoutSeconds' ? 3600 : 1e9}
+                    value={(limits ?? data.limits)[key]} disabled={busy}
+                    onChange={e => setLimits({ ...(limits ?? data.limits), [key]: Number(e.target.value) })} />
+                </Field>
+              ))}
+            </div>
+            <p className="panel-note">Token 上限为 0 时仅提醒。按累计用量在下次请求前检查，已发出的请求可能超出上限。请求超时可设 1 至 3600 秒。</p>
+          </details>
           <div className="model-providers">
             {data.providers.map(item => {
               const configured = item.hasKey && !clearKeys.has(item.id)

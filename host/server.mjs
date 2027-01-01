@@ -3,7 +3,7 @@ import { createHttpSecurity } from './http-security.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { appHome, ensureConfig, bundledPython, saveConfig } from './config.mjs'
+import { appHome, ensureConfig, bundledPython, saveConfig, normalizeLimits } from './config.mjs'
 import { createHostContext } from './context.mjs'
 import { createAppApi } from './app-api.mjs'
 import { redactSensitiveText, redactValue } from './redact.mjs'
@@ -275,6 +275,7 @@ export async function startHost(options = {}) {
     const llm = context.llm
     return {
       default: llm.currentSelection(),
+      limits: llm.config.limits,
       providers: llm.listProviders().map(item => {
         const provider = llm.provider(item.id)
         return {
@@ -618,6 +619,10 @@ export async function startHost(options = {}) {
           const llm = context.llm
           // Validate the entire edit before changing the live provider or saving it.
           const next = structuredClone(llm.config)
+          if (body.limits !== undefined) {
+            if (!body.limits || typeof body.limits !== 'object' || Array.isArray(body.limits)) throw new Error('预算格式无效')
+            next.limits = normalizeLimits({ ...next.limits, ...body.limits })
+          }
           const changed = []
           const providers = Array.isArray(body.providers) ? body.providers : []
           for (const item of providers) {
