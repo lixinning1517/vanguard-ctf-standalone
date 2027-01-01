@@ -56,8 +56,7 @@ try {
   await composer.locator('.field').filter({ has: page.locator('.field-label', { hasText: '题目名称' }) }).locator('input').first().fill('DesktopChallenge')
   await composer.locator('.field').filter({ has: page.locator('.field-label', { hasText: '题目分类' }) }).locator('select').first().selectOption('Misc')
   await composer.locator('.field').filter({ has: page.locator('.field-label', { hasText: '题目描述' }) }).locator('textarea').first().fill('这是 Electron 桌面端验收创建的本地题目，用于验证新工作台、题目卡片和独立会话入口。')
-  await composer.locator('.checkbox-row').filter({ hasText: '创建后自动开始解题' }).locator('input[type=checkbox]').uncheck()
-  await composer.getByRole('button', { name: '创建题目', exact: true }).click()
+  await composer.getByRole('button', { name: '仅创建', exact: true }).click()
   await page.locator('.modal').waitFor({ state: 'hidden', timeout: 20000 })
   await page.locator('.challenge-card').filter({ hasText: 'DesktopChallenge' }).waitFor({ timeout: 20000 })
   for (let attempt = 0; attempt < 6; attempt += 1) {

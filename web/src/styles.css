@@ -329,8 +329,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 14px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: 9px;
   border: 1px solid transparent;
   font-size: 12.5px;
@@ -848,7 +848,7 @@ button:disabled {
   align-items: center;
   border: none;
   border-radius: 0;
-  padding: 8px 22px;
+  padding: 6px 16px;
   color: var(--text-2);
   font-size: 12px;
   line-height: 1.6;
@@ -1674,7 +1674,7 @@ button:disabled {
 .overview-header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
 .overview-title { min-width: 0; }
 .overview-title h1 {
-  font-size: 28px;
+  font-size: 24px;
   line-height: 1.3;
   letter-spacing: -.035em;
   font-weight: 630;
@@ -3323,8 +3323,8 @@ button:disabled {
 
 .assistant-message .markdown,
 .user-text-inner {
-  font-size: 15px;
-  line-height: 1.75;
+  font-size: 14px;
+  line-height: 1.68;
 }
 
 .final-badge {
@@ -3347,7 +3347,6 @@ button:disabled {
   transition: opacity 0.15s ease;
 }
 
-.timeline-assistant:has(+ .tool-card) .message-actions { margin-bottom: -12px; }
 .timeline-assistant:hover .message-actions,
 .message-actions:focus-within {
   opacity: 1;
@@ -3413,7 +3412,6 @@ button:disabled {
 }
 
 .tool-card {
-  margin-left: 35px;
   border-radius: 10px;
   background: var(--surface-2);
   overflow: hidden;
@@ -3648,7 +3646,7 @@ button:disabled {
 }
 
 .composer-input-wrap {
-  padding: 15px 12px 10px;
+  padding: 11px 10px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 20px;
   background: var(--surface);
@@ -3820,8 +3818,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 47px;
-  padding: 0 6px;
+  height: 40px;
+  padding: 0 4px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -3838,7 +3836,7 @@ button:disabled {
   font-weight: 600;
 }
 
-@container (max-width: 363px) {
+@container (max-width: 312px) {
   .right-tabs button[role='tab'] span { display: none; }
   .right-tabs button[role='tab'] { flex: 1; }
 }
@@ -5014,4 +5012,44 @@ button:disabled {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Keep the three work areas readable on compact desktop displays. */
+.execution-records, .form-extra[open] > .form-grid {
+  display: grid;
+  gap: 10px;
+}
+.execution-records .tool-card { min-width: 0; }
+.form-extra > summary, .setup-details > summary {
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.form-extra[open] > * + * { margin-top: 12px; }
+.setup-details {
+  flex-shrink: 0;
+  padding: 4px 16px;
+  background: var(--bg-panel);
+  max-height: 28vh;
+  overflow: auto;
+}
+.progress-summary-text { font-size: 13px; line-height: 1.65; }
+.session-page .panel-scroll { padding: 13px; }
+.right-tabs { gap: 1px; padding-inline: 8px; }
+.right-tabs button[role='tab'] { flex: 1; font-size: 12px; }
+.composer-status { font-size: 11px; }
+.composer-input { font-size: 14px; }
+.modal-body:has(.composer-tabs) .form-stack { gap: 10px; }
+.modal-body:has(.composer-tabs) textarea { min-height: 64px; }
+@media (max-width: 1180px) {
+  .sidebar:not(.sidebar-collapsed) { max-width: 23vw; }
+  .session-right { max-width: 42%; }
+  .session-header .context-count, .composer-shortcut { display: none; }
+  .session-scroll { padding: 14px; }
+  .composer { padding: 6px 12px 12px; }
+  .composer-model-select { max-width: 116px; }
+  .composer-model-select .select-wrap { min-width: 0; max-width: 100%; }
+  .composer-tools-left .btn svg { display: none; }
+  .composer-toolbar { flex-wrap: wrap; }
+  .composer-tools-right { margin-left: auto; }
 }

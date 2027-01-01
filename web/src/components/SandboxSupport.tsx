@@ -72,7 +72,12 @@ export function SandboxSupportBanner() {
             </>}
         </Alert>
       </div>
-      <SetupBanner />
+      {status.isWindows && status.setupRecommended ? (
+        <details className="setup-details">
+          <summary>隔离环境设置</summary>
+          <SetupBanner />
+        </details>
+      ) : null}
     </>
   )
 }

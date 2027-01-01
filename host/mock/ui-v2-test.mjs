@@ -128,6 +128,7 @@ async function createWorkspace(name, folder, icon = 'shield') {
   const m = await modal()
   await m.locator('input[spellcheck="false"]').first().fill(folder)
   await fillField(m, '工作空间名称', name)
+  await m.locator('.form-extra summary').click()
   const iconButton = m.getByRole('button', { name: icon, exact: true })
   if (await iconButton.count()) await iconButton.first().click()
   await m.getByRole('button', { name: '创建工作空间', exact: true }).click()
@@ -158,12 +159,16 @@ try {
   let m = await modal()
   await m.locator('input[type=file]').setInputFiles([sampleNote, sampleHint])
   await fillField(m, '题目名称', 'EasyWeb')
-  await fillField(m, '题目分类', 'Web', 'select')
+  if (await m.locator('select').first().inputValue() || await m.getByRole('button',{name:'创建并开始'}).isEnabled()) throw new Error('分类必须手选')
+  await fillField(m, '题目分类', 'Reverse', 'select')
+  await shot('02b-import.png')
+  await m.locator('.form-extra summary').click()
+  if (await m.locator('.form-extra textarea').getAttribute('placeholder')) throw new Error('人工备注不应预设示例')
   await fillField(m, '题目描述', '这是一道用于界面验收的本地题目：阅读附件中的说明，补全分析并生成题解。', 'textarea')
   await fillField(m, '题目分值', '300')
   await fillField(m, '自定义标签', 'web, UI验收')
   await fillField(m, '人工备注', '先查看附件中的说明。', 'textarea')
-  await m.getByRole('button', { name: '创建题目', exact: true }).click()
+  await m.getByRole('button', { name: '创建并开始', exact: true }).click()
   await page.locator('.modal').waitFor({ state: 'hidden', timeout: 20000 })
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).waitFor({ timeout: 15000 })
   await page.waitForFunction(() => {
@@ -175,9 +180,17 @@ try {
 
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
   await page.locator('.session-page').waitFor({ timeout: 15000 })
+  await page.locator('.crumb-category').filter({hasText:'Reverse'}).waitFor()
+  await page.getByRole('button', {name:'执行记录 4'}).click()
   await page.locator('.tool-card').nth(3).waitFor({ timeout: 30000 })
   await page.locator('.tool-head').first().click()
   await page.locator('.tool-detail').first().waitFor({ timeout: 5000 })
+  await shot('04a-records.png')
+  await page.keyboard.press('Escape')
+  await page.locator('.modal').waitFor({state:'hidden'})
+  await page.getByRole('tab',{name:'进展'}).click()
+  await page.getByText('当前发现',{exact:true}).waitFor()
+  if (await page.locator('.tool-card').count() || (await page.locator('.session-right').innerText()).includes('分析/notes.md')) throw new Error('工具记录泄漏到默认界面')
   await shot('04-session-progress-dark.png')
 
   // Append an attachment directly from the composer.
@@ -270,12 +283,11 @@ try {
   await fillField(m, '题目名称', 'BabyRSA')
   await fillField(m, '题目分类', 'Crypto', 'select')
   await fillField(m, '题目描述', '一道用于验证手动建题和会话隔离的 RSA 练习。', 'textarea')
+  await m.locator('.form-extra summary').click()
   await fillField(m, '题目分值', '200')
   await fillField(m, '自定义标签', 'crypto, 待复现')
   await fillField(m, '人工备注', '先本地分析，不要扫描平台。', 'textarea')
-  const autoStart = m.locator('.checkbox-row').filter({ hasText: '创建后自动开始解题' })
-  await autoStart.locator('input[type=checkbox]').uncheck()
-  await m.getByRole('button', { name: '创建题目', exact: true }).click()
+  await m.getByRole('button', { name: '仅创建', exact: true }).click()
   await page.locator('.modal').waitFor({ state: 'hidden', timeout: 15000 })
   await page.locator('.challenge-card').filter({ hasText: 'BabyRSA' }).waitFor({ timeout: 15000 })
   await page.waitForFunction(() => document.querySelector('.challenge-card')?.textContent?.includes('待开始'))
@@ -288,7 +300,7 @@ try {
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
   await page.locator('.session-page').waitFor({ timeout: 15000 })
   await page.locator('.timeline-user').filter({ hasText: '补充：请再检查一次是否有遗漏。' }).waitFor({ timeout: 15000 })
-  await page.locator('.tool-card').nth(3).waitFor({ timeout: 10000 })
+  await page.getByRole('button',{name:'执行记录 4'}).waitFor()
   await shot('11-session-restored-dark.png')
   await page.getByRole('button', { name: '返回工作空间', exact: true }).click()
 
@@ -317,6 +329,16 @@ try {
   await page.locator('.modal').waitFor({ state: 'hidden', timeout: 10000 })
   await waitText('EasyWeb')
   await shot('14-overview-light.png')
+  // Replay a busy session without running any additional commands.
+  await page.route('**/host/session?*', async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    for (let i = 0; i < 43; i++) {
+      json.timeline.push({kind:'tool', id:'demo-' + i, seq:1000 + i, name:'demo',
+        arguments:'{}', status:'done', result:'record-only-marker'})
+    }
+    await route.fulfill({response, json})
+  })
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
   await page.locator('.session-page').waitFor()
   await page.locator('.timeline-user').first().waitFor({ timeout: 15000 })
@@ -324,7 +346,14 @@ try {
   if (await shortMessage.evaluate(el => getComputedStyle(el).maskImage !== 'none')) {
     throw new Error('a short message was faded despite fitting in the chat')
   }
+  await page.getByRole('button', {name:'执行记录 47'}).waitFor({timeout:6000})
+  if (await page.locator('.tool-card').count()) throw new Error('unexpected records in chat')
   await shot('15-session-light.png')
+  await page.getByRole('button', {name:'执行记录 47'}).click()
+  await page.locator('.tool-head').last().click()
+  await page.getByText('record-only-marker', {exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  await page.unroute('**/host/session?*')
 
   // The desktop app permits 1024 × 680. Keep navigation and send controls reachable.
   await page.setViewportSize({ width: 1024, height: 680 })
@@ -338,6 +367,7 @@ try {
   await page.locator('.session-header').getByRole('button', { name: '收起右侧信息栏' }).click()
   await page.locator('.right-rail').getByRole('button', { name: '进展' }).click()
   await page.locator('.session-right').waitFor()
+  await shot('15b-compact.png')
   await page.setViewportSize({ width: 1480, height: 940 })
   await page.getByRole('button', { name: '返回工作空间', exact: true }).click()
 

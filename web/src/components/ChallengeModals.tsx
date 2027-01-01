@@ -101,7 +101,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
   const [mode, setMode] = useState<'import' | 'manual' | 'platform'>(initialMode)
   const [files, setFiles] = useState<File[]>(initialFiles)
   const [batchMode, setBatchMode] = useState(false)
-  const [form, setForm] = useState({ title: '', category: 'Misc', description: '', points: '', tags: '', customNotes: '', remoteText: '', autoStart: true })
+  const [form, setForm] = useState({ title: '', category: '', description: '', points: '', tags: '', customNotes: '', remoteText: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<ProgressState | null>(null)
@@ -141,7 +141,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
     return form.tags.split(/[,，]/).map(tag => tag.trim()).filter(Boolean).slice(0, 12)
   }
 
-  async function createOne(payload: {
+  async function createOne(startImmediately: boolean, payload: {
     title: string
     files: File[]
     onStep?: () => void
@@ -163,16 +163,17 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
       customNotes: form.customNotes.trim(),
       remoteText: form.remoteText.trim(),
       attachments,
-      startImmediately: form.autoStart,
+      startImmediately,
     }, 320000)
     return result.challengeId
   }
 
-  async function submit() {
+  async function submit(startImmediately: boolean) {
     if (busy) return
     setError('')
     setFailures([])
     if (mode === 'platform') return
+    if (!form.category) { setError('请选择题目分类'); return }
     if (mode === 'manual' && !form.title.trim()) {
       setError('请填写题目名称')
       return
@@ -200,9 +201,9 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
     try {
       if (!runBatch) {
         setProgress({ current: 0, total: totalSteps, label: mode === 'import' ? `读取 ${files.length || 0} 个附件` : '创建题目' })
-        await createOne({
+        await createOne(startImmediately, {
           title: title || '未命名题目',
-          files: mode === 'import' ? files : [],
+          files,
           onStep: () => { step += 1; setProgress({ current: step, total: totalSteps, label: '上传附件并创建题目工作区' }) },
         })
         step = totalSteps
@@ -213,7 +214,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
           const file = files[index]
           setProgress({ current: step, total: totalSteps, label: `正在创建第 ${index + 1} / ${files.length} 题：${file.name}` })
           try {
-            await createOne({
+            await createOne(startImmediately, {
               title: fileBaseName(file.name) || `题目 ${index + 1}`,
               files: [file],
               onStep: () => { step += 1; setProgress({ current: step, total: totalSteps, label: `上传第 ${index + 1} / ${files.length} 题` }) },
@@ -224,6 +225,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
           }
         }
         if (failed.length) {
+          setFiles(files.filter(file => failed.some(item => item.name === file.name)))
           setFailures(failed)
           setProgress(null)
           setBusy(false)
@@ -234,7 +236,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
         setProgress({ current: totalSteps, total: totalSteps, label: '全部创建完成' })
       }
       await refreshAll()
-      notify('success', runBatch ? `已批量创建 ${files.length} 道题目` : '题目已创建，独立工作目录和会话已准备好')
+      notify('success', runBatch ? `已批量创建 ${files.length} 道题目` : '题目已创建')
       onClose()
     } catch (failure) {
       setError(errorMessage(failure))
@@ -252,7 +254,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
       title={title}
       description={mode === 'platform'
         ? '比赛平台导入会作为独立模块在后续版本接入。'
-        : '创建题目后会生成独立工作目录；默认立即启动一题一个 Agent 会话。'}
+        : undefined}
       size="lg"
       onClose={onClose}
       dismissible={!busy}
@@ -266,8 +268,9 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
           {progress ? <span className="progress-label">{progress.label}</span> : null}
           <span className="footer-spacer" />
           <Button variant="ghost" onClick={onClose} disabled={busy}>取消</Button>
-          <Button variant="primary" loading={busy} icon={mode === 'import' ? <Upload size={15} /> : <Plus size={15} />} onClick={submit}>
-            {busy ? '处理中…' : batchMode && files.length > 1 ? `批量创建 ${files.length} 道题` : '创建题目'}
+          <Button variant="secondary" disabled={busy || !form.category} onClick={() => submit(false)}>仅创建</Button>
+          <Button variant="primary" loading={busy} disabled={busy || !form.category} onClick={() => submit(true)}>
+            {busy ? '处理中…' : '创建并开始'}
           </Button>
         </>
       )}
@@ -300,7 +303,7 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
 
           {mode === 'import' ? (
             <>
-              <FileDropzone files={files} onFiles={addFiles} disabled={busy} />
+              <FileDropzone files={files} onFiles={addFiles} disabled={busy} compact />
               <AttachedFiles files={files} disabled={busy} onRemove={index => setFiles(list => list.filter((_, i) => i !== index))} />
               {files.length > 1 ? (
                 <Checkbox
@@ -308,10 +311,9 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
                   disabled={busy}
                   onChange={value => {
                     setBatchMode(value)
-                    if (value) update('autoStart', false)
                   }}
                   label="每个文件单独创建一道题（批量）"
-                  hint="不勾选时，所有文件作为同一道题的多个附件。批量模式下题名默认使用文件名，创建后不再自动启动解题。"
+                  hint="不勾选时，所有文件作为同一道题的多个附件。批量模式下按文件名建题，点击「仅创建」可稍后启动。"
                 />
               ) : null}
             </>
@@ -338,15 +340,17 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
                   disabled={busy}
                 />
               </Field>
-              <Field label="题目分类">
+              <Field label="题目分类" required>
                 <Select value={form.category} onChange={event => update('category', event.target.value)} disabled={busy}>
+                  <option value="" disabled>请选择题目分类</option>
                   {categories.map(category => <option key={category} value={category}>{category}</option>)}
                 </Select>
               </Field>
             </div>
           ) : (
-            <Field label="题目分类">
+            <Field label="题目分类" required>
               <Select value={form.category} onChange={event => update('category', event.target.value)} disabled={busy}>
+                <option value="" disabled>请选择题目分类</option>
                 {categories.map(category => <option key={category} value={category}>{category}</option>)}
               </Select>
             </Field>
@@ -357,11 +361,13 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
               value={form.description}
               onChange={event => update('description', event.target.value)}
               placeholder="粘贴题干，补充提示、格式要求或已知信息。"
-              rows={6}
+              rows={3}
               disabled={busy}
             />
           </Field>
 
+          <details className="form-extra">
+            <summary>更多选项</summary>
           <div className="form-grid three">
             <Field label="题目分值">
               <TextInput
@@ -397,21 +403,12 @@ export function ChallengeComposerModal({ initialFiles = [], initialMode = 'impor
             <TextArea
               value={form.customNotes}
               onChange={event => update('customNotes', event.target.value)}
-              placeholder="例如：先关注附件里的密码学实现，不要扫描平台。"
               rows={3}
               disabled={busy}
             />
           </Field>
 
-          <div className="composer-options">
-            <Checkbox
-              checked={form.autoStart}
-              disabled={busy}
-              onChange={value => update('autoStart', value)}
-              label="创建后自动开始解题"
-              hint="每个题目启动独立 Agent 会话。取消勾选时题目会停留在「待开始」，可以先补充信息再开始。"
-            />
-          </div>
+          </details>
 
           {progress ? (
             <div className="import-progress">

@@ -8,7 +8,7 @@ import { api, errorMessage } from '../api'
 import { downloadTextFile } from '../desktop'
 import {
   STATUS_META, deriveStatus, errorDetail, formatClock, formatDateTime, formatDuration, formatNumber, formatRelative,
-  formatTime, formatTokens, formatToolArgs, statusTextForSummary, toolLabel, toolSummary,
+  formatTokens,
 } from '../format'
 import { useLiveDuration } from '../hooks'
 import { useApp } from '../store/AppStore'
@@ -49,7 +49,7 @@ function pendingItems(challenge: Challenge, status: ReturnType<typeof deriveStat
   else if (status === 'waiting') items.push('查看会话中的问题并补充信息')
   if (status === 'candidate') items.push('在「题解」页确认或驳回候选结果')
   if (status === 'error') items.push('查看异常原因，修复模型/网络后继续任务')
-  if (status === 'running') items.push('等待当前步骤完成；可以同时查看进展或补充信息')
+  if (status === 'running') items.push('等待下一步计划')
   if (status === 'solved') items.push('查看题解文档和输出文件')
   if (!challenge.hasAttachments && status === 'staged') items.push('如有附件，可通过「编辑题目」追加')
   return items
@@ -90,7 +90,16 @@ export function SessionPanels({
   const toolEntries = timeline.filter((entry): entry is Extract<TimelineEntry, { kind: 'tool' }> => entry.kind === 'tool')
   const runningTools = challenge.solverRunning ? toolEntries.filter(tool => tool.status === 'running') : []
   const doneTools = toolEntries.filter(tool => tool.status === 'done')
-  const keyNodes = timeline.filter(entry => entry.kind === 'assistant' || entry.kind === 'turn-end').slice(-10).reverse()
+  const failedTools = toolEntries.filter(tool => tool.status === 'error')
+  const activeTool = runningTools.at(-1)
+  const phase = activeTool ? ({
+    list_dir: '正在查看目录', read_file: '正在读取文件', write_file: '正在保存文件',
+  } as Record<string, string>)[activeTool.name] || '正在处理当前操作' : '正在等待模型回复'
+  const completed = new Map<string, number>()
+  for (const tool of doneTools) {
+    const label = ({ list_dir: '查看目录', read_file: '读取文件', write_file: '保存文件' } as Record<string, string>)[tool.name] || '其他操作'
+    completed.set(label, (completed.get(label) || 0) + 1)
+  }
   const notes = pendingItems(challenge, status)
   const exception = errorDetail(challenge) || (challenge.status === 'waiting_remote' ? '等待远程环境地址' : '')
 
@@ -214,78 +223,34 @@ export function SessionPanels({
                 <StatusBadge challenge={challenge} />
                 {challenge.solverStartedAt ? <span>开始于 {formatDateTime(challenge.solverStartedAt)}</span> : null}
               </div>
-              <p>{status === 'staged' ? '这道题还没有开始。' : status === 'running' ? 'Agent 正在真实执行当前步骤。' : meta.label}</p>
+              {status === 'running' ? <p>{phase}</p> : null}
               {challenge.error ? <Alert kind="error">{challenge.error}</Alert> : null}
               {challenge.modelError?.shortMessage ? <Alert kind="error">{challenge.modelError.shortMessage}</Alert> : null}
               {challenge.awaitingAttention && !challenge.error ? <Alert kind="warning">Agent 已停下，正在等待你的补充或确认。</Alert> : null}
             </div>
 
-            <Section title="正在进行">
-              {runningTools.length ? runningTools.map(tool => (
-                <div className="progress-item running" key={tool.id}>
-                  <Spinner size={14} />
-                  <div className="progress-item-text">
-                    <strong>{toolLabel(tool.name)}</strong>
-                    <span>{toolSummary(tool) || '正在执行工具'}</span>
-                  </div>
-                </div>
-              )) : status === 'running' ? (
-                <div className="progress-item running"><Spinner size={14} /><div className="progress-item-text"><strong>模型正在处理下一步</strong><span>等待模型返回新的回复或工具调用</span></div></div>
-              ) : <div className="muted small">当前没有正在执行的工具。</div>}
+            <Section title="已完成">
+              {[...completed].map(([label, count]) => (
+                <div className="progress-item" key={label}><CircleCheck size={14} />{label} · {count} 次</div>
+              ))}
+              {!completed.size ? <div className="panel-note">暂无已完成的操作</div> : null}
+              {failedTools.length ? <p className="panel-note">{failedTools.length} 次操作失败，详情见「执行记录」。</p> : null}
             </Section>
-
-            <Section title="已完成事项">
-              {doneTools.length ? doneTools.slice(-8).reverse().map(tool => (
-                <div className="progress-item done" key={tool.id}>
-                  <CircleCheck size={14} />
-                  <div className="progress-item-text">
-                    <strong>{toolLabel(tool.name)}</strong>
-                    <span>{toolSummary(tool) || (tool.durationMs !== undefined ? `用时 ${formatDuration(tool.durationMs)}` : '已执行')}</span>
-                  </div>
-                </div>
-              )) : <div className="muted small">还没有已完成的工具调用。</div>}
-            </Section>
-
-            <Section title="待处理事项">
-              {notes.length ? notes.map(note => (
-                <div className="progress-item pending" key={note}><CircleDashed size={14} /><div className="progress-item-text"><span>{note}</span></div></div>
-              )) : <div className="muted small">当前没有待处理事项。</div>}
-            </Section>
-
-            <Section title="关键工作节点">
-              {keyNodes.length ? keyNodes.map((entry, index) => entry.kind === 'assistant' ? (
-                <div className="node-item" key={`n-${entry.seq}-${index}`}>
-                  <span className="node-dot assistant" />
-                  <div className="node-text">
-                    <span className="node-meta">Agent 输出 · {entry.at ? formatTime(entry.at) : '时间未知'}</span>
-                    <p>{entry.text.replace(/\s+/g, ' ').slice(0, 150)}</p>
-                  </div>
-                </div>
-              ) : (
-                <div className="node-item" key={`n-${entry.seq}-${index}`}>
-                  <span className={`node-dot ${entry.reason?.kind === 'error' ? 'error' : 'turn'}`} />
-                  <div className="node-text">
-                    <span className="node-meta">回合结束 · {entry.at ? formatTime(entry.at) : '时间未知'}</span>
-                    <p>{entry.reason?.kind === 'error' ? (entry.reason.error?.message || '模型错误') : entry.reason?.kind === 'aborted' ? '本轮被中止' : entry.reason?.kind === 'completed' ? '本轮执行完成' : String(entry.reason?.kind || '')}</p>
-                  </div>
-                </div>
-              )) : <div className="muted small">还没有可展示的关键节点。</div>}
-            </Section>
-
-            <Section title="异常与等待原因">
-              {exception
-                ? <Alert kind={status === 'error' ? 'error' : 'warning'}>{exception}</Alert>
-                : <div className="muted small">当前没有异常或等待原因。</div>}
-            </Section>
-
-            <Section title="运行统计">
-              <div className="mini-stats">
-                <div><span>模型</span><strong title={model ? `${model.provider} / ${model.model}` : ''}>{model?.model || '未启动'}</strong></div>
-                <div><span>活跃时长</span><strong>{formatClock(duration)}</strong></div>
-                <div><span>模型调用</span><strong>{formatNumber(usage.modelCalls)} 次</strong></div>
-                <div><span>Token</span><strong>{formatTokens(usage.totalTokens)}</strong></div>
+            <Section title="当前发现">
+              <div className="progress-summary-text">
+                {challenge.finalFlag ? '已确认结果，详见题解。' : challenge.candidateFlag ? '已有候选结果，尚未确认。' : '暂无已确认的结果。'}
+                {challenge.files?.hasWp ? ' 题解文件已生成。' : ''}
               </div>
             </Section>
+            <Section title="下一步">
+              {notes.map(note => <div key={note} className="progress-summary-text">{note}</div>)}
+              {!notes.length ? <p className="panel-note">等待下一步计划</p> : null}
+            </Section>
+            {exception || challenge.awaitingAttention ? (
+              <Section title="需要你处理">
+                <p>请检查任务状态并查看对话中的提示。</p>
+              </Section>
+            ) : null}
           </div>
         ) : null}
 

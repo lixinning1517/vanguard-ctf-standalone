@@ -31,7 +31,7 @@ export function Sidebar({
 }: SidebarProps) {
   const { workspaces, activeId, activateWorkspace, refreshAll, notify, health, modelConfigured, theme, setTheme } = useApp()
   const [collapsed, setCollapsed] = usePersistentState('vanguard-sidebar-collapsed', false)
-  const [width, setWidth] = usePersistentState('vanguard-sidebar-width', 248)
+  const [width, setWidth] = usePersistentState('vanguard-sidebar-width', 222)
   const [expanded, setExpanded] = usePersistentState<string[]>('vanguard-expanded-workspaces', [])
   const [showArchived, setShowArchived] = usePersistentState('vanguard-show-archived', false)
   const [busyWorkspace, setBusyWorkspace] = useState<string | null>(null)
@@ -54,7 +54,7 @@ export function Sidebar({
   useEffect(() => {
     const onMove = (event: MouseEvent) => {
       if (!dragRef.current.active) return
-      const next = Math.min(420, Math.max(236, dragRef.current.startWidth + event.clientX - dragRef.current.startX))
+      const next = Math.min(420, Math.max(205, dragRef.current.startWidth + event.clientX - dragRef.current.startX))
       setWidth(next)
     }
     const onUp = () => {

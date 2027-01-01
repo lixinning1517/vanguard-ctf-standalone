@@ -137,12 +137,13 @@ export function WorkspaceCreateModal({ mode, onClose }: { mode: 'create' | 'open
             maxLength={60}
           />
         </Field>
-        <WorkspaceVisualPicker icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
+        <details className="form-extra">
+          <summary>图标与颜色</summary>
+          <WorkspaceVisualPicker icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
+        </details>
         {mode === 'open' ? (
           <Alert kind="info">仅读取并恢复该目录中的 Vanguard 数据；不会移动、覆盖目录中的其他文件。</Alert>
-        ) : (
-          <Alert kind="info">创建后会自动进入工作空间。之后可以拖入附件，或手动创建第一道题。</Alert>
-        )}
+        ) : null}
       </div>
     </Modal>
   )

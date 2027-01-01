@@ -13,10 +13,10 @@ import type {
 } from '../types'
 import { EditChallengeModal } from './ChallengeModals'
 import { RIGHT_TABS, SessionPanels } from './SessionPanels'
-import { SessionTimeline } from './SessionTimeline'
+import { SessionTimeline, ToolCallCard } from './SessionTimeline'
 import { StatusBadge } from './status'
 import {
-  Alert, Button, ConfirmDialog, DropdownMenu, EmptyState, IconButton, Select, Spinner,
+  Alert, Button, ConfirmDialog, DropdownMenu, EmptyState, IconButton, Modal, Select, Spinner,
 } from './ui'
 
 const MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024
@@ -93,7 +93,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<RightTab>(initialTab || ((challenge?.sessionExists || challenge?.solverRunning) ? 'progress' : 'details'))
   const [rightOpen, setRightOpen] = usePersistentState('vanguard-right-open', true)
-  const [rightWidth, setRightWidth] = usePersistentState('vanguard-right-width', 388)
+  const [rightWidth, setRightWidth] = usePersistentState('vanguard-right-width', 330)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -103,6 +103,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
   const [verifying, setVerifying] = useState(false)
   const [verifyError, setVerifyError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [recordsOpen, setRecordsOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -623,8 +624,17 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
 
   const displayTimeline = entries.length ? entries : (snapshot ? fallbackEntriesFromMessages(snapshot) : [])
 
+  const records = displayTimeline.filter((item): item is TimelineTool => item.kind === 'tool')
   return (
     <div className="session-page">
+      {recordsOpen ? (
+        <Modal title="执行记录" size="lg" onClose={() => setRecordsOpen(false)}>
+          <div className="execution-records">
+            {records.map(tool => <ToolCallCard key={tool.id} tool={tool} />)}
+            {!records.length ? <p>暂无执行记录。</p> : null}
+          </div>
+        </Modal>
+      ) : null}
       <header className="session-header">
         <div className="session-header-left">
           <IconButton label="返回工作空间" onClick={onBack}><ArrowLeft size={17} /></IconButton>
@@ -640,7 +650,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
         </div>
         <div className="session-header-right">
           <span className="header-chip status-chip"><StatusBadge challenge={challenge} /></span>
-          {challenge.sessionExists && entries.length ? <span className="context-count">{entries.filter(entry => entry.kind === 'tool').length} 次工具调用</span> : null}
+          <Button variant="ghost" size="sm" onClick={() => setRecordsOpen(true)}>执行记录 {records.length}</Button>
           <span className="header-chip time-chip" title="活跃解题时长"><Clock3 size={13} /><span>{formatClock(liveDuration)}</span></span>
           <DropdownMenu items={moreItems} ariaLabel="题目更多操作" />
           <IconButton label={rightOpen ? '收起右侧信息栏' : '展开右侧信息栏'} onClick={() => setRightOpen(value => !value)}>

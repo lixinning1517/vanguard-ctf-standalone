@@ -40,7 +40,7 @@ function LongBlock({ children, className = '' }: { children: ReactNode; classNam
   )
 }
 
-function ToolCallCard({ tool }: { tool: TimelineTool }) {
+export function ToolCallCard({ tool }: { tool: TimelineTool }) {
   const [open, setOpen] = useState(false)
   const argumentsText = formatToolArgs(tool.arguments)
   const duration = tool.durationMs !== undefined
@@ -127,7 +127,7 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
       <div className="timeline-empty">
         <div className="timeline-empty-mark"><AgentMark size={22} /></div>
         <strong>{running ? 'Agent 已开始工作' : '等待开始'}</strong>
-        <p>{running ? '模型正在生成第一步，工作记录会实时出现在这里。' : '开始任务或发送一条消息后，完整的对话、工具调用和结果会按时间顺序显示在这里。'}</p>
+        <p>{running ? '模型正在生成第一步，工作记录会实时出现在这里。' : '开始任务或发送一条消息后，对话会显示在这里。命令和输出可以在「执行记录」中查看。'}</p>
       </div>
     )
   }
@@ -148,6 +148,7 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
           )
         }
         if (entry.kind === 'assistant') {
+          if (!entry.text.trim()) return null
           return (
             <div className={`timeline-assistant ${index === finalIndex ? 'is-final' : ''}`} key={`a-${entry.seq}-${entry.id}`}>
               <div className="message-avatar"><AgentMark size={15} /></div>
@@ -165,9 +166,8 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
             </div>
           )
         }
-        if (entry.kind === 'tool') {
-          return <ToolCallCard tool={entry} key={`t-${entry.seq}-${entry.id}`} />
-        }
+        if (entry.kind === 'tool') return null
+        if (entry.reason?.kind === 'completed' && !entry.reason.note) return null
         const reason = reasonText(entry.reason)
         return (
           <div className={`turn-divider turn-${reason.tone}`} key={`e-${entry.seq}`}>

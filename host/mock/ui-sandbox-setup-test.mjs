@@ -72,6 +72,7 @@ try {
   await page.goto(base + '/#access=' + host.token, { waitUntil: 'load', timeout: 30000 })
 
   const banner = page.locator('.sandbox-setup-banner')
+  await page.locator('.setup-details summary').click()
   await banner.waitFor({ timeout: 15000 })
   await banner.getByText('Windows 内置 Linux 沙盒尚未启用', { exact: true }).waitFor({ timeout: 10000 })
   const enableButton = banner.getByRole('button', { name: /一键开启 Windows 内置 Linux 沙盒支持（仅首次需重启电脑）/ })
