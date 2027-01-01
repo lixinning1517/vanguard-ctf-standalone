@@ -77,7 +77,7 @@ try {
   const legacyPage = await legacyPromise
   await legacyPage.waitForLoadState('domcontentloaded', { timeout: 30000 })
   if (!legacyPage.url().endsWith('/legacy')) throw new Error('legacy window loaded wrong URL: ' + legacyPage.url())
-  await legacyPage.getByText('Vanguard CTF 解题工作台', { exact: false }).first().waitFor({ timeout: 20000 })
+  await legacyPage.getByText('CUST CTF 解题工作台', { exact: false }).first().waitFor({ timeout: 20000 })
   await legacyPage.getByText('DesktopChallenge', { exact: true }).first().waitFor({ timeout: 10000 })
   console.log('LEGACY_URL', legacyPage.url())
 

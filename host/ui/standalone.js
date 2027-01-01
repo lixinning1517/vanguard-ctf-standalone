@@ -666,7 +666,7 @@
 
       if (!snap) {
         return h('div', { className: 'vg-shell' },
-          h('div', { className: 'topbar' }, h('div', { className: 'brand' }, h('span', { className: 'dot' }), 'Vanguard CTF 解题工作台')),
+          h('div', { className: 'topbar' }, h('div', { className: 'brand' }, h('span', { className: 'dot' }), 'CUST CTF 解题工作台')),
           h('div', { className: 'loading' }, '正在加载工作台…'),
           Overlay ? h(Overlay) : null,
         )
@@ -680,7 +680,7 @@
 
       return h('div', { className: 'vg-shell' },
         h('div', { className: 'topbar' },
-          h('div', { className: 'brand' }, h('span', { className: 'dot' }), 'Vanguard CTF 解题工作台'),
+          h('div', { className: 'brand' }, h('span', { className: 'dot' }), 'CUST CTF 解题工作台'),
           sandbox?.mode === 'blocked' ? h('strong', { className: 'errline' }, '指定沙盒不可用，任务已阻止') : null,
           sandbox?.mode === 'local' ? h('strong', { className: 'errline' },
             '本地执行 · 非沙盒 · 可访问用户文件',

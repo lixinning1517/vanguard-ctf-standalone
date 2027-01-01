@@ -7,6 +7,7 @@ let host = null
 let win = null
 let legacyWin = null
 const here = path.dirname(fileURLToPath(import.meta.url))
+const appIcon = path.join(here, '..', 'assets', process.platform === 'win32' ? 'cust-emblem.ico' : 'cust-emblem.png')
 let quitting = false
 
 if (!app.requestSingleInstanceLock()) {
@@ -19,7 +20,7 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(boot).catch(error => {
     console.error('[electron] boot failed', error)
-    dialog.showErrorBox('Vanguard CTF 启动失败', String(error?.stack || error))
+    dialog.showErrorBox('CUST CTF 启动失败', String(error?.stack || error))
     app.quit()
   })
   app.on('window-all-closed', () => app.quit())
@@ -34,6 +35,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function boot() {
+  if (process.platform === 'darwin') {
+    try { app.dock?.setIcon?.(appIcon) } catch { /* ignore */ }
+  }
   if (!process.env.VANGUARD_HOME) process.env.VANGUARD_HOME = path.join(app.getPath('userData'), 'harness')
   const port = process.env.VANGUARD_PORT ? Number(process.env.VANGUARD_PORT) : 0
   host = await startHost({ port, vault: safeStorage })
@@ -70,8 +74,9 @@ async function boot() {
       height: 940,
       minWidth: 1024,
       minHeight: 680,
-      backgroundColor: '#0e0f11',
-      title: 'Vanguard CTF 高级工作台',
+      backgroundColor: '#0f1115',
+      icon: appIcon,
+      title: 'CUST CTF 高级工作台',
       autoHideMenuBar: true,
       webPreferences: {
         preload: path.join(here, 'preload.cjs'),
@@ -90,8 +95,9 @@ async function boot() {
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#0e0f11',
-    title: 'Vanguard CTF 解题工作台',
+    backgroundColor: '#0f1115',
+    icon: appIcon,
+    title: 'CUST CTF 解题工作台',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),

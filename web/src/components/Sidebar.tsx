@@ -164,7 +164,7 @@ export function Sidebar({
     return (
       <aside className="sidebar sidebar-collapsed" style={{ width: 58 }}>
         <div className="sidebar-brand compact">
-          <div className="brand-mark"><VanguardMark /></div>
+          <div className="brand-mark"><VanguardMark size={30} /></div>
         </div>
         <div className="sidebar-rail">
           <IconButton label="展开侧边栏" onClick={() => setCollapsed(false)}><PanelLeftOpen size={17} /></IconButton>
@@ -196,9 +196,9 @@ export function Sidebar({
     <>
       <aside className="sidebar" style={{ width }}>
         <div className="sidebar-brand">
-          <div className="brand-mark"><VanguardMark /></div>
+          <div className="brand-mark"><VanguardMark size={31} /></div>
           <div className="brand-text">
-            <strong>Vanguard</strong>
+            <strong>CUST</strong>
             <span>CTF</span>
           </div>
           <IconButton label="折叠侧边栏" size="sm" onClick={() => setCollapsed(true)}><PanelLeftClose size={16} /></IconButton>
@@ -317,6 +317,7 @@ export function Sidebar({
           <button type="button" className="sidebar-nav-item" onClick={onOpenModelSettings}>
             <Cpu size={16} />
             <span>模型设置</span>
+            {health?.model?.model ? <small className="sidebar-model-pill" title={`${health.model.provider} / ${health.model.model}`}>{health.model.model}</small> : null}
             <span className={`model-dot ${modelConfigured ? 'ready' : ''}`} title={modelConfigured ? '模型已配置' : '模型尚未配置'} />
           </button>
           <button type="button" className="sidebar-nav-item" onClick={onOpenAppSettings}>

@@ -145,7 +145,7 @@ export function WorkspaceCreateModal({ mode, onClose }: { mode: 'create' | 'open
           <WorkspaceVisualPicker icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
         </details>
         {mode === 'open' ? (
-          <Alert kind="info">仅读取并恢复该目录中的 Vanguard 数据；不会移动、覆盖目录中的其他文件。</Alert>
+          <Alert kind="info">仅读取并恢复该目录中的 CUST CTF 数据；不会移动、覆盖目录中的其他文件。</Alert>
         ) : null}
       </div>
     </Modal>
@@ -227,7 +227,7 @@ export function WorkspaceSettingsModal({ workspace, onClose }: { workspace: Work
       if (result.failedDirs?.length) {
         notify('warning', `工作空间已移除，但部分本地目录未删除：${result.failedDirs.map(item => item.name).join('、')}`)
       } else {
-        notify('success', deleteFiles ? '工作空间及其 Vanguard 本地数据已删除' : '已从应用中移除工作空间，本地文件保留')
+        notify('success', deleteFiles ? '工作空间及其 CUST CTF 本地数据已删除' : '已从应用中移除工作空间，本地文件保留')
       }
       setDeleteOpen(false)
       onClose()
@@ -291,7 +291,7 @@ export function WorkspaceSettingsModal({ workspace, onClose }: { workspace: Work
             <div className="danger-zone-row danger">
               <div>
                 <strong>删除工作空间</strong>
-                <p>可以只移除应用内记录并保留本地文件，也可以同时删除 Vanguard 管理的目录。该操作不可撤销。</p>
+                <p>可以只移除应用内记录并保留本地文件，也可以同时删除 CUST CTF 管理的目录。该操作不可撤销。</p>
               </div>
               <Button variant="danger" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>删除</Button>
             </div>
@@ -317,7 +317,7 @@ export function WorkspaceSettingsModal({ workspace, onClose }: { workspace: Work
           <div className="form-stack">
             <Alert kind="warning">
               {deleteFiles
-                ? '将永久删除该工作空间下的 Vanguard 本地数据。工作空间根目录本身和其他文件会保留。'
+                ? '将永久删除该工作空间下的 CUST CTF 本地数据。工作空间根目录本身和其他文件会保留。'
                 : '只移除应用内的记录和会话历史，题目附件、题解等本地文件会保留。'}
             </Alert>
             <div className="delete-options">
@@ -331,7 +331,7 @@ export function WorkspaceSettingsModal({ workspace, onClose }: { workspace: Work
               <label className={`delete-option ${deleteFiles ? 'active' : ''}`}>
                 <input type="radio" name="delete-mode" checked={deleteFiles} onChange={() => { setDeleteFiles(true); setConfirmName('') }} />
                 <div>
-                  <strong>同时删除 Vanguard 本地数据</strong>
+                  <strong>同时删除 CUST CTF 本地数据</strong>
                   <p>只删除根目录下的 .ctf、CTF、理论题、最终题解wp；根目录和其他内容不会删除。</p>
                 </div>
               </label>

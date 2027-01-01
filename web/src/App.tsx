@@ -78,9 +78,9 @@ export default function App() {
   }, [route, overview?.state])
 
   useEffect(() => {
-    if (activeChallenge) document.title = `${activeChallenge.title} · Vanguard CTF`
-    else if (activeWorkspace) document.title = `${activeWorkspace.name} · Vanguard CTF`
-    else document.title = 'Vanguard CTF'
+    if (activeChallenge) document.title = `${activeChallenge.title} · CUST CTF`
+    else if (activeWorkspace) document.title = `${activeWorkspace.name} · CUST CTF`
+    else document.title = 'CUST CTF'
   }, [activeChallenge, activeWorkspace])
 
   function openExistingWorkspaceSettings(workspace: Workspace) {
@@ -101,8 +101,8 @@ export default function App() {
   if (initialLoading && !overview) {
     return (
       <div className="app-loading">
-        <VanguardMark size={42} />
-        <strong>Vanguard CTF</strong>
+        <VanguardMark size={46} />
+        <strong className="brand-inline-title">CUST <small>CTF</small></strong>
         <span className="app-loading-text"><Spinner size={15} /> 正在载入工作空间与会话…</span>
       </div>
     )

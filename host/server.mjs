@@ -136,6 +136,7 @@ export async function startHost(options = {}) {
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.ico': 'image/x-icon',
     '.woff': 'font/woff',
     '.woff2': 'font/woff2',
     '.map': 'application/json; charset=utf-8',
@@ -596,6 +597,8 @@ export async function startHost(options = {}) {
         return
       }
       if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+        const icoFile = path.join(here, 'assets', 'cust-emblem.ico')
+        if (fs.existsSync(icoFile)) { serveFile(res, icoFile); return }
         res.writeHead(204)
         res.end()
         return

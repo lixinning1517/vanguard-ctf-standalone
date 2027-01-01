@@ -1,6 +1,6 @@
 import { ArrowRight, Cpu, FolderOpen, Plus } from 'lucide-react'
 import { errorMessage } from '../api'
-import { Summit } from './Brand'
+import { Summit, VanguardMark } from './Brand'
 import { formatDate } from '../format'
 import { useApp } from '../store/AppStore'
 import type { Workspace } from '../types'
@@ -38,8 +38,13 @@ export function Welcome({ onCreate, onOpenExisting, onOpenModelSettings, onOpenW
         {fatalError ? <Alert kind="error">{fatalError}</Alert> : null}
         {recoveryWarning ? <Alert kind="warning">{recoveryWarning}</Alert> : null}
         <div className="welcome-hero">
-          <Summit />
-          <h1>欢迎使用 Vanguard</h1>
+          <div className="welcome-visual">
+            <Summit />
+            <div className="welcome-emblem-ring">
+              <VanguardMark size={66} />
+            </div>
+          </div>
+          <h1>欢迎使用 <span className="hero-brand-main">CUST</span> <span className="hero-brand-sub">CTF</span></h1>
           <p>为一场比赛或一次练习创建工作空间，集中管理题目、附件和解题记录。</p>
           <div className="welcome-actions">
             <Button variant="primary" size="lg" icon={<Plus size={17} />} onClick={onCreate}>{openWorkspaces.length || archived.length ? '新建工作空间' : '创建第一个工作空间'}</Button>

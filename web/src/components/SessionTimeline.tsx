@@ -155,7 +155,7 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
               <div className="message-avatar"><AgentMark size={15} /></div>
               <div className="assistant-message">
                 <div className="message-meta">
-                  <span>Vanguard</span>
+                  <span className="assistant-brand-name">CUST <small>CTF</small></span>
                   {index === finalIndex ? <span className="final-badge">最终输出</span> : null}
                   {entry.at ? <time>{formatTime(entry.at)}</time> : null}
                 </div>
@@ -183,7 +183,7 @@ export function SessionTimeline({ entries, streaming, running }: { entries: Time
         <div className="timeline-assistant streaming">
           <div className="message-avatar"><AgentMark size={15} /></div>
           <div className="assistant-message">
-            <div className="message-meta"><span>Vanguard</span><span className="streaming-label"><Spinner size={12} /> 正在回复</span></div>
+            <div className="message-meta"><span className="assistant-brand-name">CUST <small>CTF</small></span><span className="streaming-label"><Spinner size={12} /> 正在回复</span></div>
             <Markdown content={streaming} />
             <span className="stream-cursor" />
           </div>

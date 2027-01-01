@@ -159,7 +159,7 @@ try {
   await settings.locator('.danger-zone-row.danger').getByRole('button', { name: '删除', exact: true }).click()
   const dialogs = page.locator('.modal')
   await page.locator('.delete-options').waitFor({ timeout: 5000 })
-  await dialogs.last().locator('.delete-option').filter({ hasText: '同时删除 Vanguard 本地数据' }).click()
+  await dialogs.last().locator('.delete-option').filter({ hasText: '同时删除 CUST CTF 本地数据' }).click()
   await dialogs.last().locator('.field input').fill('临时删除空间')
   await dialogs.last().getByRole('button', { name: '永久删除工作空间与本地数据', exact: true }).click()
   await page.locator('.overview h1', { hasText: '运行控制测试' }).waitFor({ timeout: 20000 })

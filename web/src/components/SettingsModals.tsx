@@ -413,7 +413,7 @@ export function AppSettingsModal({ onClose, onOpenLegacy }: { onClose: () => voi
         <section className="settings-section">
           <div className="settings-section-title">数据与版本</div>
           <dl className="info-list">
-            <div><dt>应用版本</dt><dd>Vanguard CTF v{health?.version || '—'}</dd></div>
+            <div><dt>应用版本</dt><dd><span className="brand-inline-title">CUST <small>CTF</small></span> v{health?.version || '—'}</dd></div>
             <div><dt>本地数据目录</dt><dd><HardDrive size={13} /><span>{health?.home || '—'}</span></dd></div>
             <div><dt>MCP 工具</dt><dd>{health?.mcp?.ready ? `已就绪 · ${health.mcp.tools} 个工具` : health?.mcp ? '尚未就绪' : '—'}</dd></div>
             <div><dt>本地优先</dt><dd>题目、附件、会话与模型配置均保存在本机；工作空间切换不会上传数据。</dd></div>

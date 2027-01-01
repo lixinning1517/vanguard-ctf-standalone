@@ -737,7 +737,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
                       ? '填写远程环境地址或连接说明，发送后会交给 Agent…'
                       : status === 'waiting'
                         ? '补充信息，或回答 Agent 的问题…'
-                        : '给 Vanguard 发送消息…'}
+                        : '给 CUST CTF 发送消息…'}
                 rows={1}
                 disabled={composerDisabled || sending}
                 aria-label="发送消息"
