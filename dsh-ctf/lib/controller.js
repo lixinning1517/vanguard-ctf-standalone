@@ -2034,6 +2034,7 @@ export class CtfController {
     ensureDir(this.theoryDir())
     ensureDir(this.reportDir())
     ensureDir(path.join(root, '.ctf'))
+    this.stateWarning = ''
     const stateFile = path.join(root, '.ctf', 'state.json')
     let existing
     try {
@@ -2041,7 +2042,8 @@ export class CtfController {
     } catch (error) {
       const stamp = nowIso().replace(/[:.]/g, '-')
       const corruptDir = ensureDir(path.join(root, '.ctf', `corrupt-${stamp}`))
-      try { fs.renameSync(stateFile, path.join(corruptDir, 'state.json')) } catch { /* ignore */ }
+      fs.renameSync(stateFile, path.join(corruptDir, 'state.json'))
+      this.stateWarning = `工作空间数据无法读取，原文件已备份到 .ctf/${path.basename(corruptDir)}，当前显示新建状态。`
       this.log('state file unreadable; moved to', corruptDir, error)
       existing = undefined
     }
@@ -2063,6 +2065,16 @@ export class CtfController {
     try { fs.chmodSync(secretsDir, 0o700) } catch { /* ignore */ }
     if (existing && existing.version === STATE_VERSION) {
       this.state = existing
+      for (const ch of Object.values(existing.challenges ?? {})) {
+        if (ch.status === 'solved' && ch.submissionStatus === 'local') {
+          ch.candidateFlag ||= ch.finalFlag
+          ch.status = ch.candidateFlag ? 'candidate' : 'paused'
+          ch.finalFlag = null
+          ch.solvedAt = null
+          ch.submissionStatus = null
+          ch.submissionMessage = '旧版本本地结果，等待确认'
+        }
+      }
     } else {
       this.state = {
         version: STATE_VERSION,
@@ -2599,6 +2611,7 @@ export class CtfController {
       finalFlag: challenge.finalFlag ?? null,
       solvedAt: challenge.solvedAt ?? null,
       submittedFlag: challenge.submittedFlag ?? null,
+      confirmedBy: challenge.confirmedBy ?? null,
       submissionStatus: challenge.submissionStatus ?? null,
       submissionMessage: challenge.submissionMessage ?? null,
       submittedAt: challenge.submittedAt ?? null,
@@ -6758,64 +6771,6 @@ export class CtfController {
       return '这个候选 flag 已经记录，不要再重复上报，也不要再验证它。在回复里写出 flag，补写 wp.md/解题脚本后结束本轮即可。'
     }
     const evidence = String(evidenceInput ?? '').trim()
-    if (!this.platformSubmitEnabled()) {
-      // 本地模式：只判题、不向平台提交。模型上报的 flag 直接作为本题的最终答案显示。
-      challenge.status = 'solved'
-      challenge.finalFlag = flag
-      challenge.candidateFlag = flag
-      challenge.candidateEvidence = evidence.slice(0, 20000)
-      challenge.candidateAt = nowIso()
-      challenge.solvedAt = nowIso()
-      challenge.awaitingAttention = false
-      challenge.updatedAt = nowIso()
-      challenge.error = null
-      challenge.submissionStatus = 'local'
-      challenge.submissionMessage = '本地解题完成，未提交平台'
-      const fmtSpec = String(challenge.flagFormat || this.state?.settings?.contestFlagFormat || '').trim()
-      const flagFormatCheck = validateFlagFormat(flag, fmtSpec)
-      challenge.flagFormatCheck = flagFormatCheck
-      writeTextAtomic(path.join(challenge.absDir, '本题flag.txt'), `${flag}\n`)
-      try { this.updateDescriptionFile(challenge) } catch { /* ignore */ }
-      this.saveState()
-      this.emitEvent('flag_found', {
-        kind: 'solved',
-        challengeId: challenge.id,
-        category: challenge.category,
-        title: challenge.title,
-        flag,
-        source: 'local-solver',
-        autoSubmitFlag: false,
-        submissionStatus: 'local',
-        submissionMessage: '本地解题完成，未提交平台',
-        flagFormatCheck,
-        evidence: short(challenge.candidateEvidence, 800),
-        hasPlatform: Boolean(this.state?.ctfImport?.roles?.platform?.sessionId),
-        solverSessionId: challenge.solverSessionId ?? null,
-        at: challenge.solvedAt,
-      })
-      const solver = challenge.solverSessionId ? this.ctx.agents.get(challenge.solverSessionId) : undefined
-      if (solver) {
-        this.wakeAgentWithModelSync(
-          solver,
-          'flag 已记录为本题解出（本地模式，不提交平台）。请完成最后收尾：确认 `wp.md` 和 `解题脚本/` 已写好；若还缺就补全；不要修改题目描述或状态块。',
-          { roleBucket: 'solver', challengeId: challenge.id },
-        )
-      }
-      // The finalization wake above is queued on the solver; resources are
-      // released only after that queue (including the last cleanup turn) drains.
-      this.releaseChallengeRuntimeWhenIdle(challenge.id, { onlyIfSolved: true })
-      if (this.autoManageContainersEnabled() && (challenge.container?.status === 'running' || (this.state?.ctfImport?.activeContainers ?? []).includes(challenge.id)) && this.state?.ctfImport?.roles?.platform?.sessionId) {
-        try { this.requestContainerAction(challenge.id, 'stop', '题目已解出，自动释放容器槽位') } catch { /* ignore */ }
-      }
-      this.pumpSolverQueue()
-      const fmtWarn = (flagFormatCheck.configured && !flagFormatCheck.matched)
-        ? `\n⚠️ 格式提醒：${flagFormatCheck.warning}`
-        : ''
-      return [
-        'flag 已记录为本题解出（本地显示，不提交平台）。',
-        '不要再重复验证这个 flag。在回复里写出 flag；如有余力可补写 wp.md/解题脚本后结束本轮。',
-      ].join('\n') + fmtWarn
-    }
     challenge.status = 'candidate'
     challenge.candidateFlag = flag
     challenge.candidateEvidence = evidence.slice(0, 20000)
@@ -6831,7 +6786,7 @@ export class CtfController {
     const flagFormatCheck = validateFlagFormat(flag, fmtSpec)
     challenge.flagFormatCheck = flagFormatCheck
     this.saveState()
-    const autoQueued = this.queueAutoSubmit(challenge, flag)
+    const autoQueued = this.platformSubmitEnabled() && this.queueAutoSubmit(challenge, flag)
     this.emitEvent('flag_found', {
       kind: 'candidate',
       challengeId: challenge.id,
@@ -7432,7 +7387,9 @@ export class CtfController {
     challenge.solvedAt = challenge.solvedAt || nowIso()
     challenge.updatedAt = nowIso()
     challenge.error = null
-    challenge.submissionStatus = 'accepted'
+    challenge.submissionStatus = source === 'user' ? 'user_confirmed' : 'accepted'
+    challenge.confirmedBy = source === 'user' ? 'user' : 'platform'
+    if (source === 'user') challenge.submissionMessage = '用户手动确认，非平台回执'
     if (!isPlatformSyncPlaceholder) {
       writeTextAtomic(path.join(challenge.absDir, '本题flag.txt'), `${flag}\n`)
     }
@@ -7464,7 +7421,7 @@ export class CtfController {
       at: challenge.solvedAt,
     })
     const solver = challenge.solverSessionId ? this.ctx.agents.get(challenge.solverSessionId) : undefined
-    if (solver && source !== 'agent0-sync') {
+    if (solver && source !== 'user' && source !== 'agent0-sync') {
       this.wakeAgentWithModelSync(
         solver,
         'flag 已被平台接受，本题已解出。请完成最后的收尾：确认 `wp.md` 和 `解题脚本/` 已经写好；若还缺就补全。不要修改题目描述或状态块。',
@@ -7626,7 +7583,7 @@ export class CtfController {
       this.saveState()
       this.emitEvent('state_changed', { reason: 'flag_marked_incorrect', challengeId, updatedAt: challenge.updatedAt })
       const message = [
-        '用户已经把上一个候选 flag 提交到平台验证，结果是“不正确”。',
+        '用户已将候选结果标记为不正确。',
         `错误的候选 flag：${candidate}`,
         '请继续解题。不要再次上报这个 flag；如果找到新的候选，请重新调用 ctf_report_flag。',
       ].join('\n')

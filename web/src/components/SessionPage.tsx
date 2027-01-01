@@ -348,7 +348,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
 
   const running = Boolean(challenge?.solverRunning)
   const status = challenge ? deriveStatus(challenge) : 'staged'
-  const usage = snapshot?.usage || challenge?.usage || emptyUsage()
+  const usage = challenge?.usage || snapshot?.usage || emptyUsage()
   const timerUsage = { ...usage, running }
   const liveDuration = useLiveDuration(timerUsage)
   const currentModel = snapshot?.model || challenge?.currentModel || null
@@ -808,6 +808,7 @@ export function SessionPage({ challengeId, initialTab, onBack, onOpenModelSettin
                 challenge={challenge}
                 snapshot={snapshot}
                 timeline={displayTimeline}
+                sampledAt={overview?.serverTime}
                 workspaceUsage={overview?.usage}
                 refreshKey={refreshKey}
                 verifying={verifying}

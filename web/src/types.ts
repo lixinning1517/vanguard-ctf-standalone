@@ -63,6 +63,8 @@ export interface Challenge {
   candidateEvidence: string | null
   candidateAt: string | null
   finalFlag: string | null
+  confirmedBy?: string | null
+  submissionStatus?: string | null
   solvedAt: string | null
   remoteRequired: boolean
   remoteText: string | null
@@ -317,6 +319,7 @@ export interface ProviderInfo {
   name: string
   baseURL: string
   apiKeyEnv?: string
+  keySource?: 'saved' | 'environment' | 'none'
   hasKey: boolean
   models: Array<{ id: string; name: string }>
 }

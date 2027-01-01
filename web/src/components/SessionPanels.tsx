@@ -62,7 +62,7 @@ function candidateEvidenceText(evidence: any): string {
 }
 
 export function SessionPanels({
-  tab, onTab, onCollapse, challenge, snapshot, timeline, workspaceUsage, refreshKey, verifying, onVerify, onEdit,
+  tab, onTab, onCollapse, challenge, snapshot, timeline, workspaceUsage, sampledAt, refreshKey, verifying, onVerify, onEdit,
   onOpenDirectory, verifyingError,
 }: {
   tab: RightTab
@@ -71,6 +71,7 @@ export function SessionPanels({
   challenge: Challenge
   snapshot: SessionSnapshot | null
   timeline: TimelineEntry[]
+  sampledAt?: string
   workspaceUsage?: UsageValues | null
   refreshKey: number
   verifying: boolean
@@ -82,7 +83,7 @@ export function SessionPanels({
   const { notify } = useApp()
   const status = deriveStatus(challenge)
   const meta = STATUS_META[status]
-  const usage = snapshot?.usage || challenge.usage || { modelCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, activeMs: 0 }
+  const usage = challenge.usage || snapshot?.usage || { modelCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, activeMs: 0 }
   const liveUsage = { ...usage, running: challenge.solverRunning }
   const duration = useLiveDuration(liveUsage)
   const model = snapshot?.model || challenge.currentModel
@@ -295,7 +296,7 @@ export function SessionPanels({
             <Section title="结果确认">
               {challenge.finalFlag ? (
                 <div className="result-box solved">
-                  <div className="result-box-head"><span><CircleCheck size={15} /> 已确认结果</span><span>{challenge.solvedAt ? formatDateTime(challenge.solvedAt) : ''}</span></div>
+                  <div className="result-box-head"><span><CircleCheck size={15} /> 已确认结果 · {challenge.confirmedBy === 'user' ? '用户确认' : challenge.confirmedBy === 'platform' ? '平台回执' : '历史记录，来源未知'}</span><span>{challenge.solvedAt ? formatDateTime(challenge.solvedAt) : ''}</span></div>
                   <div className="flag-line"><code>{challenge.finalFlag}</code><CopyButton text={challenge.finalFlag} label="复制" /></div>
                 </div>
               ) : challenge.candidateFlag ? (
@@ -341,6 +342,7 @@ export function SessionPanels({
         {tab === 'usage' ? (
           <div className="panel-scroll">
             <Section title="本题会话用量">
+              <p className="panel-note">采样时间 {sampledAt ? formatDateTime(sampledAt) : '暂无'} · 不含工具调用次数</p>
               <div className="usage-grid">
                 <div className="usage-tile"><span>模型调用次数</span><strong>{formatNumber(usage.modelCalls)}</strong><small>次</small></div>
                 <div className="usage-tile"><span>输入 Token</span><strong>{formatNumber(usage.inputTokens)}</strong><small>prompt</small></div>
@@ -359,7 +361,7 @@ export function SessionPanels({
               <div className="workspace-usage-row">
                 <div><span>历史累计 Token</span><strong>{formatNumber(workspaceUsage?.totalTokens)}</strong></div>
                 <div><span>累计模型调用</span><strong>{formatNumber(workspaceUsage?.modelCalls)} 次</strong></div>
-                <div><span>累计活跃时长</span><strong>{formatClock(workspaceUsage?.activeMs)}</strong></div>
+                <div><span>累计活跃时长</span><strong>{formatClock(workspaceUsage?.sessions === 1 && challenge.usage && workspaceUsage?.activeMs === challenge.usage.activeMs ? duration : workspaceUsage?.activeMs)}</strong></div>
                 <div><span>会话数量</span><strong>{formatNumber(workspaceUsage?.sessions)}</strong></div>
               </div>
               <p className="panel-note">工作空间累计来自该工作空间下所有 Agent 会话（包括理论题和报告等高级工作台会话），只统计真实产生的用量。</p>

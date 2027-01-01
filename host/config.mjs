@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -68,10 +69,24 @@ function normalizeProvider(raw, fallback) {
   }
 }
 
-export function ensureConfig(home) {
+export function ensureConfig(home, vault) {
   const file = path.join(home, 'providers.json')
   let stored = null
-  try { stored = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { stored = null }
+  try {
+    stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (!Array.isArray(stored?.providers)) throw new Error()
+    for (const p of stored.providers) {
+      if (!p || typeof p.id !== 'string') throw new Error()
+      if (p.sealedKey) {
+        const saved = JSON.parse(vault.decryptString(Buffer.from(p.sealedKey, 'base64')))
+        if (saved.id !== p.id || saved.url !== p.baseURL || !saved.key) throw new Error()
+        p.apiKey = saved.key
+      }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw new Error('无法读取模型配置或解密密钥，已保留原 providers.json。请检查当前用户、数据目录和系统凭据服务。')
+    stored = null
+  }
   const byId = new Map()
   const storedProviders = Array.isArray(stored?.providers) ? stored.providers : []
   for (const item of storedProviders) {
@@ -92,17 +107,32 @@ export function ensureConfig(home) {
   if (!prov.models.some(m => m.id === defaultSelection.model)) defaultSelection.model = prov.models[0]?.id ?? ''
   const config = { default: defaultSelection, providers }
   if (!stored) {
-    try { fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 }) } catch { /* ignore */ }
+    saveConfig(home, config, vault)
   }
   return { config, file, existed: Boolean(stored) }
 }
 
-export function loadConfig(home) {
-  return ensureConfig(home).config
+export function loadConfig(home, vault) {
+  return ensureConfig(home, vault).config
 }
 
-export function saveConfig(home, config) {
+export function saveConfig(home, config, vault) {
   const file = path.join(home, 'providers.json')
-  fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
+  const providers = config.providers.map(p => {
+    if (!vault || !p.apiKey) return p
+    if (!vault.isEncryptionAvailable() || (process.platform === 'linux' && vault.getSelectedStorageBackend?.() === 'basic_text')) {
+      throw new Error('系统凭据服务不可用，密钥未保存。')
+    }
+    const payload = JSON.stringify({ id: p.id, url: p.baseURL, key: p.apiKey })
+    return { ...p, apiKey: '', sealedKey: vault.encryptString(payload).toString('base64') }
+  })
+  fs.mkdirSync(home, { recursive: true })
+  const temp = file + '.tmp-' + crypto.randomUUID()
+  try {
+    fs.writeFileSync(temp, JSON.stringify({ ...config, providers }, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    fs.renameSync(temp, file)
+  } finally {
+    fs.rmSync(temp, { force: true })
+  }
   return file
 }

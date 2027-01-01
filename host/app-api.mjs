@@ -207,12 +207,12 @@ export function createAppApi({ context, home, json, readBody }) {
     store.touch(ws.id)
   }
 
-  function usageForWorkspace(id) {
+  function usageForWorkspace(id, samples = new Map()) {
     const total = { modelCalls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, activeMs: 0, sessions: 0, running: 0 }
     for (const agent of context.agents.list()) {
       try {
         if (context.resolveAppWorkspaceId(agent) !== id) continue
-        const usage = agent.usageSnapshot()
+        const usage = samples.get(agent.id) || agent.usageSnapshot()
         total.modelCalls += usage.modelCalls
         total.inputTokens += usage.inputTokens
         total.outputTokens += usage.outputTokens
@@ -285,6 +285,7 @@ export function createAppApi({ context, home, json, readBody }) {
       }
     }
     const state = c.uiState()
+    const samples = new Map(context.agents.list().map(agent => [agent.id, agent.usageSnapshot()]))
     const challenges = challengeList(state).map(ch => {
       const agent = ch.solverSessionId ? context.agents.get(ch.solverSessionId) : null
       let appWorkspaceId = null
@@ -297,7 +298,7 @@ export function createAppApi({ context, home, json, readBody }) {
         solverSessionId: ch.solverSessionId || null,
         solverRunning: Boolean(agent?.status === 'running'),
         currentModel: ch.currentModel || (agent ? agent.model.current() : null),
-        usage: agent ? agent.usageSnapshot() : null,
+        usage: agent ? samples.get(agent.id) : null,
         activity: agent ? agent.activitySnapshot() : null,
         sessionExists: Boolean(agent),
       }
@@ -310,7 +311,7 @@ export function createAppApi({ context, home, json, readBody }) {
       initialized: true,
       activeWorkspace: ws,
       state: { ...state, challenges },
-      usage: usageForWorkspace(ws.id),
+      usage: usageForWorkspace(ws.id, samples),
       model: { selection, configured: Boolean(provider && llm.apiKey(provider)) },
       serverTime: nowIso(),
     }
@@ -329,7 +330,7 @@ export function createAppApi({ context, home, json, readBody }) {
       ok: true,
       activeId: store.activeId(),
       workspaces: store.list().map(workspaceSummary),
-      recoveryWarning: store.recoveryWarning || '',
+      recoveryWarning: [store.recoveryWarning, controller()?.stateWarning, context.sessionWarning].filter(Boolean).join(' '),
     }
   }
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, dialog, ipcMain } from 'electron'
+import { safeStorage, app, BrowserWindow, Menu, shell, dialog, ipcMain } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startHost } from '../server.mjs'
@@ -36,7 +36,7 @@ if (!app.requestSingleInstanceLock()) {
 async function boot() {
   if (!process.env.VANGUARD_HOME) process.env.VANGUARD_HOME = path.join(app.getPath('userData'), 'harness')
   const port = process.env.VANGUARD_PORT ? Number(process.env.VANGUARD_PORT) : 0
-  host = await startHost({ port })
+  host = await startHost({ port, vault: safeStorage })
   Menu.setApplicationMenu(null)
   ipcMain.handle('vanguard:access', event => {
     const frame = event.senderFrame

@@ -17,12 +17,12 @@ function workspaceIdFor(real) {
   return 'ws_' + crypto.createHash('sha1').update(real.toLowerCase()).digest('hex').slice(0, 16)
 }
 
-export function createHostContext({ home }) {
+export function createHostContext({ home, vault }) {
   const listeners = new Map()
   const routes = []
   const workspaces = new Map()
   const byId = new Map()
-  const llm = new LocalLlm(home)
+  const llm = new LocalLlm(home, vault)
   const appWorkspaces = new WorkspaceStore(home)
   // Smooth migration from the old single-root layout: ctf-plugin.json points at the last active root.
   try {
@@ -44,6 +44,8 @@ export function createHostContext({ home }) {
   function persistWorkspaces() {
     try { fs.writeFileSync(workspacesFile, JSON.stringify([...workspaces.values()], null, 2)) } catch { /* ignore */ }
   }
+  const failedSaves = new Set()
+  let damagedSessions = 0
   function saveSession(agent) {
     try {
       const role = context.controller && typeof context.controller.roleFor === 'function'
@@ -65,7 +67,11 @@ export function createHostContext({ home }) {
       const tmp = file + '.tmp'
       fs.writeFileSync(tmp, JSON.stringify(agent.sessionSnapshot()), { mode: 0o600 })
       fs.renameSync(tmp, file)
-    } catch { /* ignore persistence errors */ }
+      failedSaves.delete(agent.id)
+    } catch {
+      failedSaves.add(agent.id)
+      console.warn('[host] 会话保存失败，保留最近一次成功的记录')
+    }
   }
 
   function on(event, handler) {
@@ -293,6 +299,12 @@ export function createHostContext({ home }) {
     skillRoot,
     skills,
     saveSession,
+    get sessionWarning() {
+      return [
+        failedSaves.size && `${failedSaves.size} 个会话未保存，请检查磁盘空间和写入权限，暂勿退出。`,
+        damagedSessions && `${damagedSessions} 个会话记录无法读取，请检查 sessions 目录及备份。`,
+      ].filter(Boolean).join(' ')
+    },
     /** Persist the owning product workspace on the agent (legacy sessions only had a vanguard sub-workspace). */
     resolveAppWorkspaceId(agent) {
       if (!agent) return null
@@ -351,7 +363,7 @@ export function createHostContext({ home }) {
         if (!name.endsWith('.json')) continue
         try {
           const data = JSON.parse(fs.readFileSync(path.join(sessionsDir, name), 'utf8'))
-          if (!data || typeof data.id !== 'string' || typeof data.workspaceId !== 'string') continue
+          if (!data || typeof data.id !== 'string' || typeof data.workspaceId !== 'string') throw new Error('invalid session')
           if (byId.has(data.id)) continue
           const agent = new Agent(context, {
             sessionId: data.id,
@@ -361,10 +373,10 @@ export function createHostContext({ home }) {
           })
           agent.restoreSnapshot(data)
           byId.set(agent.id, agent)
-        } catch { /* skip corrupted session file */ }
+        } catch { damagedSessions++ }
       }
     }
-  } catch { /* ignore */ }
+  } catch { damagedSessions++ }
 
   return context
 }

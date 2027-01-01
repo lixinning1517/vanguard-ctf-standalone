@@ -1112,6 +1112,7 @@ export class Agent {
         this._inputTokens += inputTokens
         this._outputTokens += outputTokens
         this._totalTokens += callTokens
+        this._emitSessionEvent('usage/updated', {})
         this._streamText = ''
         if (finish?.kind === 'aborted' || this._abort.signal.aborted) { reason = { kind: 'aborted' }; break }
         if (finish?.kind === 'error') {

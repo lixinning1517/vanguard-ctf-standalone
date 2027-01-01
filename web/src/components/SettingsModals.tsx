@@ -114,7 +114,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title="模型设置"
-      description="模型与 API Key 只保存在本机的 Vanguard 数据目录中。"
+      description="桌面端新保存的密钥使用系统加密。环境变量只在当前进程能读取时有效。本机执行授权与保存密钥互斥。"
       size="lg"
       onClose={onClose}
       dismissible={!busy}
@@ -160,7 +160,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                       <div>
                         <strong>{item.name}</strong>
                         <span className={`provider-status ${configured ? 'ready' : ''}`}>
-                          {configured ? <><Check size={12} /> 已配置 Key</> : '尚未配置 Key'}
+                          {configured ? <><Check size={12} /> {item.keySource === 'environment' ? '环境变量提供' : '已保存 Key'}</> : '尚未配置 Key'}
                         </span>
                       </div>
                     </div>

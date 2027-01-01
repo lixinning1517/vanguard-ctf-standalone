@@ -313,7 +313,7 @@ export class SandboxManager {
     let safe = false
     try {
       const config = JSON.parse(fs.readFileSync(file, 'utf8'))
-      safe = Array.isArray(config.providers) && config.providers.every(p => !p.apiKey)
+      safe = Array.isArray(config.providers) && config.providers.every(p => !p.apiKey && !p.sealedKey)
     } catch (error) { safe = error.code === 'ENOENT' }
     if (!safe) {
       throw Object.assign(new Error('providers.json 含有密钥或无法安全读取。请使用沙盒，或清除已保存的密钥并改用环境变量。'), {

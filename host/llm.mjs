@@ -19,14 +19,15 @@ function textOf(content) {
 }
 
 export class LocalLlm {
-  constructor(home) {
+  constructor(home, vault) {
+    this.vault = vault
     this.home = home
-    this.config = ensureConfig(home).config
+    this.config = ensureConfig(home, vault).config
     this.defaultSelection = { ...this.config.default }
   }
 
   reload() {
-    this.config = loadConfig(this.home)
+    this.config = loadConfig(this.home, this.vault)
     this.defaultSelection = { ...this.config.default }
   }
 
@@ -38,7 +39,7 @@ export class LocalLlm {
     const effective = await this.resolveCallConfig(selection)
     this.defaultSelection = { provider: effective.provider, model: effective.model }
     this.config.default = { ...this.defaultSelection }
-    saveConfig(this.home, this.config)
+    saveConfig(this.home, this.config, this.vault)
     return { ...this.defaultSelection }
   }
 

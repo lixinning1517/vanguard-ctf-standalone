@@ -26,7 +26,7 @@ export async function startHost(options = {}) {
     if (!process.env.PYTHONUTF8) process.env.PYTHONUTF8 = '1'
   }
   const home = options.home || appHome()
-  const configInfo = ensureConfig(home)
+  const configInfo = ensureConfig(home, options.vault)
 
   // vanguard's controller keeps its state (ctf-plugin.json, vault, adapters) under DSH_HOME.
   // The standalone host redirects that to its own data directory so it never touches a real DSH install.
@@ -36,7 +36,7 @@ export async function startHost(options = {}) {
   const requestedPort = options.port !== undefined
     ? Number(options.port)
     : Number(process.env.VANGUARD_PORT || 17333)
-  const context = createHostContext({ home })
+  const context = createHostContext({ home, vault: options.vault })
 
   // Lightweight local debug log for agent tool calls and turn endings.
   // Never write credentials or API keys here.
@@ -283,6 +283,7 @@ export async function startHost(options = {}) {
           baseURL: provider.baseURL,
           apiKeyEnv: provider.apiKeyEnv,
           hasKey: Boolean(llm.apiKey(provider)),
+          keySource: provider.apiKey ? 'saved' : llm.apiKey(provider) ? 'environment' : 'none',
           models: (provider.models || []).map(model => ({ id: model.id, name: model.name || model.id })),
         }
       }),
@@ -662,7 +663,7 @@ export async function startHost(options = {}) {
               next.default = { provider, model }
             }
           }
-          saveConfig(home, next)
+          saveConfig(home, next, options.vault)
           llm.config = next
           llm.defaultSelection = { ...next.default }
           if (changed.length) {
@@ -783,7 +784,7 @@ export async function startHost(options = {}) {
           const remoteText = String(body.remoteText || '').trim()
           if (remoteText) {
             const live = challenge.solverSessionId ? context.agents.get(challenge.solverSessionId) : null
-            if (live && challenge.status !== 'solved') {
+            if (live && challenge.status !== 'solved' && challenge.status !== 'candidate') {
               try { await controller.provideRemote(challengeId, remoteText, 'user') } catch { /* keep saved information */ }
             }
           }

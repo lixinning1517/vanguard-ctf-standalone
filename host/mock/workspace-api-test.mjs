@@ -97,6 +97,9 @@ try {
     if (!ch?.solverRunning) break
   }
   const doneA = overview.data.state.challenges.find(item => item.id === idA)
+  for (const key of ['modelCalls', 'activeMs', 'totalTokens']) {
+    if (doneA.usage[key] !== overview.data.usage[key]) throw new Error('Inconsistent usage sample: ' + key)
+  }
   if (!doneA || doneA.solverRunning) throw new Error('solver did not finish')
   if (doneA.usage?.modelCalls !== 1 || doneA.usage?.totalTokens !== 100 || doneA.usage?.inputTokens !== 80 || doneA.usage?.outputTokens !== 20) {
     throw new Error('usage split not tracked: ' + JSON.stringify(doneA.usage))

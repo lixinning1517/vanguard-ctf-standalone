@@ -168,10 +168,10 @@ try {
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).waitFor({ timeout: 15000 })
   await page.waitForFunction(() => {
     const card = [...document.querySelectorAll('.challenge-card')].find(item => item.textContent?.includes('EasyWeb'))
-    return card?.textContent?.includes('已完成')
+    return card?.textContent?.includes('待确认')
   }, null, { timeout: 30000 })
   await page.locator('.challenge-collection.view-list').waitFor({ timeout: 5000 })
-  await shot('03-overview-solved-dark.png')
+  await shot('03-overview-candidate-dark.png')
 
   await page.locator('.challenge-card').filter({ hasText: 'EasyWeb' }).click()
   await page.locator('.session-page').waitFor({ timeout: 15000 })
@@ -205,13 +205,18 @@ try {
 
   // Results: confirmed result and Markdown writeup.
   await page.getByRole('tab', { name: '题解' }).click()
-  await page.getByText('已确认结果', { exact: false }).first().waitFor({ timeout: 15000 })
+  await page.getByText('候选结果 · 待确认', { exact: false }).waitFor()
+  if (easyState().finalFlag || easyState().status !== 'candidate') throw new Error('自报结果被当作已验证')
+  await page.getByRole('button', { name: '确认正确', exact: true }).click()
+  await page.getByText('已确认结果 · 用户确认', { exact: false }).first().waitFor({ timeout: 15000 })
+  if (easyState().submissionStatus !== 'user_confirmed') throw new Error('手动确认被标记为平台接受')
   await page.getByText('flag{ui_demo}', { exact: true }).first().waitFor()
   await page.locator('.wp-preview').getByText('界面验收题解', { exact: false }).first().waitFor({ timeout: 15000 })
   await shot('06-session-result-solved-dark.png')
 
   await page.getByRole('tab', { name: '用量' }).click()
   await page.getByText('总 Token 消耗', { exact: true }).waitFor({ timeout: 10000 })
+  await page.locator('.usage-tile').first().locator('strong').filter({hasText: /^5$/}).waitFor({timeout:5000})
   await shot('07-session-usage-dark.png')
 
   // Live follow-up message through SSE.

@@ -12,7 +12,7 @@ import { Welcome } from './components/Welcome'
 import { ChallengeComposerModal, EditChallengeModal } from './components/ChallengeModals'
 import { AppSettingsModal, ModelSettingsModal } from './components/SettingsModals'
 import { WorkspaceCreateModal, WorkspaceSettingsModal } from './components/WorkspaceModals'
-import { Spinner, ToastViewport } from './components/ui'
+import { Alert, Spinner, ToastViewport } from './components/ui'
 import { SandboxSupportBanner } from './components/SandboxSupport'
 
 type Route =
@@ -39,7 +39,7 @@ function routeHash(challengeId: string, tab?: RightTab): string {
 
 export default function App() {
   const {
-    activeId, activeWorkspace, workspaces, overview, initialLoading, fatalError, notify, toasts, dismissToast,
+    activeId, activeWorkspace, workspaces, overview, initialLoading, fatalError, recoveryWarning, notify, toasts, dismissToast,
   } = useApp()
   const [route, setRoute] = useState<Route>(parseRoute)
   const [workspaceModal, setWorkspaceModal] = useState<'create' | 'open' | null>(null)
@@ -123,6 +123,7 @@ export default function App() {
       />
       <div className="app-main">
         <SandboxSupportBanner />
+        {activeId && recoveryWarning ? <Alert kind="warning">{recoveryWarning}</Alert> : null}
         <div className="app-main-content">
           {fatalError && !activeId ? (
             <div className="app-fatal">
