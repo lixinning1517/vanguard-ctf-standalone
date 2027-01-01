@@ -1,4 +1,5 @@
 import { ensureConfig, loadConfig, saveConfig } from './config.mjs'
+import { parseProviderBaseUrl } from './model-catalog.mjs'
 
 function fail(message, extra = {}) {
   return Object.assign(new Error(message), extra)
@@ -105,6 +106,8 @@ export class LocalLlm {
     const apiKey = this.apiKey(provider)
     if (!apiKey) throw fail(`未配置供应商 ${provider.name} 的 API Key（环境变量 ${provider.apiKeyEnv || '未指定'} 或 providers.json）`, { code: 'NO_API_KEY' })
     if (!provider.baseURL) throw fail(`供应商 ${provider.name} 缺少 baseURL`, { code: 'NO_BASE_URL' })
+    const endpoint = parseProviderBaseUrl(provider.baseURL)
+    endpoint.pathname = joinUrl(endpoint.pathname, '/chat/completions')
     const wire = []
     if (typeof options.system === 'string' && options.system.trim()) {
       wire.push({ role: 'system', content: options.system })
@@ -141,7 +144,7 @@ export class LocalLlm {
 
     let response
     try {
-      response = await fetch(joinUrl(provider.baseURL, '/chat/completions'), {
+      response = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
         headers: {

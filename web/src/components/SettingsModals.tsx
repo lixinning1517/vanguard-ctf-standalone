@@ -6,7 +6,7 @@ import type { ModelSettings, ProviderInfo, Theme } from '../types'
 import { Alert, Button, Field, Modal, Select, TextInput } from './ui'
 import { SandboxSettingsSection } from './SandboxSupport'
 
-type Catalog = { ids: string[]; available?: string[]; manual?: string[]; note?: string; error?: string }
+type Catalog = { ids: string[]; available?: string[]; manual?: string[]; note?: string; error?: string; rev?: number }
 
 function mergeModels(provider: ProviderInfo, catalog?: Catalog) {
   const saved = new Map(provider.models.map(model => [model.id, model]))
@@ -23,6 +23,7 @@ function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd }: {
   const [query, setQuery] = useState('')
   const [manual, setManual] = useState(false)
   const [value, setValue] = useState('')
+  useEffect(() => { setQuery('') }, [catalog?.rev])
   const models = catalog?.available?.map(id => ({ id })) ?? mergeModels(item, catalog)
   const match = models.filter(model => model.id.toLowerCase().includes(query.trim().toLowerCase()))
   const id = value.trim()
@@ -38,7 +39,7 @@ function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd }: {
     <>
       {catalog?.error && <Alert kind="error">{catalog.error}</Alert>}
       {catalog?.note && <span className="muted" role="status">{catalog.note}</span>}
-      {models.length > 8 && <TextInput type="search" placeholder="搜索模型 ID" value={query} onChange={e => setQuery(e.target.value)} />}
+      {(models.length > 8 || Boolean(query)) && <TextInput type="search" placeholder="搜索模型 ID" value={query} onChange={e => setQuery(e.target.value)} />}
       <div className="provider-models">
         {match.map(model => (
           <button type="button" className="model-chip" key={model.id} disabled={disabled}
@@ -117,8 +118,9 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   }
 
   function resetCatalog(item: ProviderInfo) {
-    const manual = catalogs[item.id]?.manual || []
-    setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual } }))
+    const current = catalogs[item.id]
+    const manual = current?.manual || []
+    setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual, rev: (current?.rev || 0) + 1 } }))
     if (providerId === item.id && !manual.includes(modelId) && !item.models.some(model => model.id === modelId)) {
       setModelId(item.models[0]?.id || '')
     }
@@ -131,8 +133,13 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     const apiKey = keys[item.id]?.trim()
     const changed = baseURL !== item.baseURL
     const previous = catalogs[item.id] || { ids: [] }
+    const manual = previous.manual || []
+    const nextRev = (previous.rev || 0) + 1
     function showError(error: string) {
-      setCatalogs(old => ({ ...old, [item.id]: { ...previous, note: '', error } }))
+      setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual, error, rev: nextRev } }))
+      if (providerId === item.id && !manual.includes(modelId) && !item.models.some(model => model.id === modelId)) {
+        setModelId(item.models[0]?.id || '')
+      }
     }
     if (!baseURL) return showError('请填写 Base URL')
     if (changed && !apiKey) return showError('地址已更改，请为新地址重新填写 API Key')
@@ -142,12 +149,12 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setMessage('')
     try {
       const result = await api.discoverModels({ provider: item.id, baseURL, apiKey, confirmPreviousBaseURL: item.baseURL })
-      const ids = Array.from(new Set([...(previous.manual || []), ...result.ids]))
-      if (providerId === item.id && !ids.includes(modelId) && !item.models.some(model => model.id === modelId)) {
-        setModelId(item.models[0]?.id || '')
+      const available = Array.from(new Set([...result.ids, ...manual]))
+      if (providerId === item.id && !available.includes(modelId) && (changed || !item.models.some(model => model.id === modelId))) {
+        setModelId(available[0] || item.models[0]?.id || '')
       }
-      const note = `已获取 ${result.ids.length} 个模型${result.partial ? '（仅首批）' : ''}。下方仅显示本次结果，点击选用。保存时保留原有模型。`
-      setCatalogs(old => ({ ...old, [item.id]: { ids, available: result.ids, manual: previous.manual, note } }))
+      const note = `已获取 ${result.ids.length} 个模型${result.partial ? '（仅首批）' : ''}。下方仅显示本次结果${manual.length ? '与手动添加项' : ''}，点击选用。保存时保留原有模型。`
+      setCatalogs(old => ({ ...old, [item.id]: { ids: available, available, manual, note, rev: nextRev } }))
     } catch (failure) {
       showError(errorMessage(failure))
     } finally {
@@ -338,12 +345,16 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                       />
                     </Field>
                   </div>
-                  <ModelChoices key={catalogs[item.id]?.available ? "fetched" : "configured"} item={item} catalog={catalogs[item.id]} disabled={busy}
+                  <ModelChoices key={`${item.id}:${catalogs[item.id]?.rev || 0}:${catalogs[item.id]?.available ? 'fetched' : 'configured'}`} item={item} catalog={catalogs[item.id]} disabled={busy}
                     selected={providerId === item.id ? modelId : ''} onSelect={id => selectModel(item, id)}
                     onAdd={id => {
-                      setCatalogs(old => ({ ...old, [item.id]: {
-                        ids: [...(old[item.id]?.ids || []), id], manual: [...(old[item.id]?.manual || []), id],
-                      } }))
+                      setCatalogs(old => {
+                        const current = old[item.id]
+                        const manual = Array.from(new Set([...(current?.manual || []), id]))
+                        const ids = Array.from(new Set([...(current?.ids || []), id]))
+                        const available = current?.available ? Array.from(new Set([...current.available, id])) : undefined
+                        return { ...old, [item.id]: { ...current, ids, manual, ...(available ? { available } : {}), error: undefined } }
+                      })
                       selectModel(item, id)
                     }} />
                 </div>

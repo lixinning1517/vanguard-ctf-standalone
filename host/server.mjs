@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { appHome, ensureConfig, bundledPython, saveConfig, normalizeLimits } from './config.mjs'
-import { discoverModels } from './model-catalog.mjs'
+import { discoverModels, parseProviderBaseUrl } from './model-catalog.mjs'
 import { createHostContext } from './context.mjs'
 import { createAppApi } from './app-api.mjs'
 import { redactSensitiveText, redactValue } from './redact.mjs'
@@ -636,10 +636,7 @@ export async function startHost(options = {}) {
                 json(res, 409, { ok: false, code: 'confirm_base_url', error: '请核对并确认模型地址变更。' })
                 return
               }
-              const url = new URL(address)
-              if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-                throw new Error('模型地址必须为不含凭据、查询参数和片段的 HTTP(S) 地址')
-              }
+              const url = parseProviderBaseUrl(address)
               changed.push({ id: target.id, origin: url.origin })
               target.baseURL = address
               target.apiKey = ''

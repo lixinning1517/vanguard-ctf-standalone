@@ -1,6 +1,21 @@
 // OpenAI-compatible catalogue lookup. Never pass provider bodies or request errors to the renderer.
 const maxBytes = 2 * 1024 * 1024
 const maxItems = 2000
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+export function parseProviderBaseUrl(raw) {
+  const address = String(raw ?? '').trim()
+  let base
+  try { base = new URL(address) } catch { throw new Error('请填写完整的 Base URL') }
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password
+    || base.search || base.hash || /[?#\\\s]/.test(address)) {
+    throw new Error('请使用不含凭据、参数和片段的 HTTP(S) 地址')
+  }
+  if (base.protocol !== 'https:' && !loopbackHosts.has(base.hostname)) {
+    throw new Error('模型服务需要 HTTPS，只有本机回环地址可使用 HTTP')
+  }
+  return base
+}
 
 async function readCatalog(response) {
   let size = 0
@@ -17,13 +32,7 @@ export async function discoverModels(llm, body, timeoutMs = 12000) {
   const provider = llm.provider(body?.provider)
   if (!provider) throw new Error('找不到供应商，请重新打开模型设置')
   const address = String(body.baseURL ?? provider.baseURL).trim()
-  let base
-  try { base = new URL(address) } catch { throw new Error('请填写完整的 Base URL') }
-  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password
-    || /[?#\\\s]/.test(address)) throw new Error('请使用不含凭据、参数和片段的 HTTP(S) 地址')
-  if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) {
-    throw new Error('获取模型需要 HTTPS，只有本机回环地址可使用 HTTP')
-  }
+  const base = parseProviderBaseUrl(address)
   const changed = address !== provider.baseURL
   const key = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
   if (changed && (!key || body.confirmPreviousBaseURL !== provider.baseURL)) {

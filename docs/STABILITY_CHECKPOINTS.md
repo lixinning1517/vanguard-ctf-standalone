@@ -96,4 +96,4 @@ macOS、Node.js 24.22.3、Chrome 和开发版 Electron。类型检查、前端�
 
 代码入口依次为 [模型设置](../web/src/components/SettingsModals.tsx)、[宿主路由](../host/server.mjs) 和 [列表请求](../host/model-catalog.mjs)。请求遵循 [OpenAI List models 协议](https://developers.openai.com/api/reference/resources/models/methods/list)。使用 [本地模拟服务和浏览器回归](../host/mock/model-catalog-test.mjs) 可复测获取、搜索、选用、失败处理、保存与重启。单独运行 npm run test:catalog 时请先构建前端，非默认 Edge 安装路径需设置 EDGE_PATH。
 
-本轮 macOS 验证通过类型检查、构建和脚本语法检查。首次全套测试中，快速填写新地址时未出现预期的密钥提醒。已等配置读取完成再开放编辑，加入模拟延迟测试。专项连续两次通过。全套重跑 19 组，17 组通过，0 组失败。sandbox-smoke-test 仅执行本地部分，windows-vault-test 跳过。真实第三方接口、Windows 打包版和凭据回读尚未验证。构建仍提示单个 JS 文件超过 500 kB。
+本轮 macOS 验证通过类型检查、构建和脚本语法检查。首次全套测试中，快速填写新地址时未出现预期的密钥提醒。已等配置读取完成再开放编辑，加入模拟延迟测试。独立复测进一步统一了获取、保存与模型调用的非回环 HTTPS 及地址字符校验，修正了连续刷新重置搜索过滤、手动添加与获取列表状态同步、更换地址后自动选用新列表模型以及 1024×680 下顶部提示浮层避让弹窗底栏按钮。专项与全套 19 组回归重跑通过（17 组通过，0 组失败，sandbox-smoke-test 仅执行本地部分，windows-vault-test 跳过）。真实第三方接口、Windows 打包版和凭据回读尚未验证。构建仍提示单个 JS 文件超过 500 kB。

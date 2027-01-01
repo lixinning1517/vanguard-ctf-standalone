@@ -22,6 +22,10 @@ const provider = http.createServer((req, res) => {
   if (behavior === 'html') return res.end('<html>' + key)
   if (behavior === 'oversize') return res.end('x'.repeat(2100000))
   if (behavior === 'empty') return res.end('{"data":[]}')
+  if (behavior === 'short') {
+    res.setHeader('content-type', 'application/json')
+    return res.end(JSON.stringify({ data: Array.from({ length: 5 }, (_, i) => ({ id: 'fixture/short-' + i })) }))
+  }
   const ids = Array.from({ length: 9 }, (_, i) => ({ id: 'fixture/model-' + i }))
   res.setHeader('content-type', 'application/json')
   res.end(JSON.stringify({ data: [...ids, ids[2], null, { id: key }, { id: ' ' }, { id: '<x>' }] }))
@@ -33,6 +37,7 @@ try {
   host = await startHost({ home, port: 0 })
   const base = 'http://127.0.0.1:' + host.port
   const route = base + '/host/settings/model/discover'
+  const saveRoute = base + '/host/settings/model'
   const llm = host.context.llm
   const original = address + 'original'
   llm.provider('deepseek').baseURL = original
@@ -40,12 +45,22 @@ try {
   const draft = { provider: 'deepseek', baseURL: address, confirmPreviousBaseURL: original }
   const post = (body, token = host.token) => fetch(route, { method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vanguard-token': token }, body: JSON.stringify(body) })
+  const postSave = body => fetch(saveRoute, { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-vanguard-token': host.token }, body: JSON.stringify(body) })
   assert.ok([401, 403].includes((await post(draft, 'wrong')).status))
   for (const body of [draft, { ...draft, apiKey: key, confirmPreviousBaseURL: 'wrong' },
     { ...draft, apiKey: key, baseURL: 'http://example.invalid' },
     { ...draft, apiKey: key, baseURL: address + '?redirect' }]) {
     assert.equal((await post(body)).status, 400)
   }
+  for (const badUrl of ['http://example.invalid/v1', address + '?', address + '#frag', 'https://example.invalid\\evil/v1']) {
+    assert.equal((await postSave({ providers: [{ id: 'deepseek', baseURL: badUrl, confirmPreviousBaseURL: original, apiKey: key }] })).status, 400)
+  }
+  llm.provider('deepseek').baseURL = 'http://example.invalid/v1'
+  await assert.rejects(async () => {
+    for await (const _ of llm.stream({ provider: 'deepseek', model: 'deepseek-chat' }, { messages: [{ role: 'user', content: 'hi' }] })) { /* unreachable */ }
+  }, /HTTPS/)
+  llm.provider('deepseek').baseURL = original
   assert.equal(requests.length, 0)
   const valid = { ...draft, apiKey: key }
   for (behavior of ['redirect', 'denied', 'html', 'oversize', 'empty']) {
@@ -93,11 +108,23 @@ try {
   await lookup.click()
   await card.getByText(/已获取 9 个模型/).waitFor()
   assert.equal(await card.locator('.model-chip').count(), 9)
+  const selection = page.locator('.modal select').nth(1)
+  assert.equal(await selection.inputValue(), 'fixture/model-0')
   assert.equal(llm.provider('deepseek').models.length, JSON.parse(before).providers[0].models.length)
+  await card.getByPlaceholder('搜索模型 ID').fill('model-8')
+  assert.equal(await card.locator('.model-chip').count(), 1)
+  behavior = 'short'
+  page.once('dialog', dialog => dialog.accept())
+  await lookup.click()
+  await card.getByText(/已获取 5 个模型/).waitFor()
+  assert.equal(await card.locator('.model-chip').count(), 5)
+  behavior = 'ok'
+  page.once('dialog', dialog => dialog.accept())
+  await lookup.click()
+  await card.getByText(/已获取 9 个模型/).waitFor()
   await card.getByPlaceholder('搜索模型 ID').fill('model-7')
   assert.equal(await card.locator('.model-chip').count(), 1)
   await card.locator('.model-chip').click()
-  const selection = page.locator('.modal select').nth(1)
   assert.equal(await selection.inputValue(), 'fixture/model-7')
   await card.getByPlaceholder('搜索模型 ID').fill('')
   if (process.env.VANGUARD_SHOTS) await page.screenshot({ path: path.join(process.env.VANGUARD_SHOTS, 'model-catalog.png') })
@@ -116,8 +143,20 @@ try {
   await card.getByText('手动添加模型').click()
   await card.getByPlaceholder('填写模型 ID').fill('manual/item')
   await card.getByText('添加并选用').click()
+  behavior = 'short'
+  await lookup.click()
+  await card.getByText(/已获取 5 个模型/).waitFor()
+  assert.equal(await card.locator('.model-chip').count(), 6)
+  await page.setViewportSize({ width: 1024, height: 680 })
   await save.click()
   await page.getByText('模型配置已保存，之后', { exact: false }).waitFor()
+  await page.locator('.toast').first().waitFor()
+  const footerClear = await page.evaluate(() => {
+    const btn = Array.from(document.querySelectorAll('.modal-foot button')).find(b => b.textContent.trim() === '关闭')
+    const r = btn.getBoundingClientRect()
+    return !document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.toast')
+  })
+  assert.equal(footerClear, true)
   assert.equal(llm.currentSelection().model, 'manual/item')
   for (const row of requests) assert.deepEqual(row, ['GET', '/custom/v1/models', 'Bearer ' + key])
   await host.close()
