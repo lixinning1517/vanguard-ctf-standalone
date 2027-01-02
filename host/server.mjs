@@ -458,6 +458,9 @@ export async function startHost(options = {}) {
   whaleTimer = setInterval(() => { void pumpPolarContainers() }, 4000)
   whaleTimer.unref?.()
 
+  // One writer per host. An async broker request must never overlap local consent.
+  let savingModel = false
+  const rejectBusy = res => json(res, 409, { ok: false, code: 'model_save_busy', error: '正在保存模型设置，请稍后重试' })
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -475,6 +478,7 @@ export async function startHost(options = {}) {
           json(res, 403, { ok: false, code: 'local_consent_required', error: '需要确认宿主文件访问风险' })
           return
         }
+        if (savingModel) return rejectBusy(res)
         context.sandbox.authorizeLocal()
         json(res, 200, { ok: true })
         return
@@ -643,8 +647,10 @@ export async function startHost(options = {}) {
         return
       }
       if (req.method === 'POST' && url.pathname === '/host/settings/model') {
+        const body = await readBody(req)
+        if (savingModel) return rejectBusy(res)
+        savingModel = true
         try {
-          const body = await readBody(req)
           const llm = context.llm
           await llm.refreshBrokerStatus()
           const brokerState = llm.brokerSummary()
@@ -682,6 +688,12 @@ export async function startHost(options = {}) {
             const address = typeof item.baseURL === 'string' && item.baseURL.trim()
             if (item.baseURL !== undefined && !address && target.baseURL) throw new Error('请填写完整的模型地址')
             const addressChanged = address && address !== target.baseURL
+            // A local reset or unlink does not authorize replacing the service's other binding.
+            if (existingBrokerRec?.configured && existingBrokerRec.boundBaseURL !== target.baseURL &&
+                (hostedKey || (addressChanged && !item.unbindBrokerLocal))) {
+              json(res, 409, { ok: false, code: 'broker_binding_conflict', error: '服务仍绑定其他地址，请先单独清除旧托管密钥并保存，再设置新地址。' })
+              return
+            }
             if (addressChanged) {
               if (item.confirmPreviousBaseURL !== target.baseURL) {
                 json(res, 409, { ok: false, code: 'confirm_base_url', error: '请核对并确认模型地址变更。' })
@@ -737,16 +749,12 @@ export async function startHost(options = {}) {
                   { code: brokerState.reason || 'broker_unavailable', statusCode: 503 },
                 )
               }
-              const prevBrokerUrl = existingBrokerRec?.boundBaseURL || ''
-              const confirmPrev = prevBrokerUrl && prevBrokerUrl !== target.baseURL
-                ? (item.confirmPreviousBaseURL === prevBrokerUrl ? prevBrokerUrl : (addressChanged ? prevBrokerUrl : ''))
-                : (item.confirmPreviousBaseURL || '')
               brokerOps.push({
                 action: 'set',
                 id: target.id,
                 baseURL: target.baseURL,
                 apiKey: hostedKey,
-                confirmPreviousBaseURL: confirmPrev,
+                confirmPreviousBaseURL: item.confirmPreviousBaseURL || '',
               })
               target.brokerManaged = true
               sessionOps.push({ action: 'clear', id: target.id })
@@ -794,6 +802,9 @@ export async function startHost(options = {}) {
               }
             }
           }
+          if (context.sandbox.localAuthorized && providers.some(p => p?.apiKey?.trim?.())) {
+            throw new Error('本机执行已授权，无法保存旧版磁盘密钥')
+          }
           const diskChanged = JSON.stringify(next) !== JSON.stringify(llm.config)
           if (diskChanged) {
             saveConfig(home, next, options.vault)
@@ -813,6 +824,8 @@ export async function startHost(options = {}) {
           json(res, 200, { ok: true, model: maskedModelSettings() })
         } catch (error) {
           json(res, error.statusCode || 400, { ok: false, code: error.code, error: error?.message || String(error) })
+        } finally {
+          savingModel = false
         }
         return
       }

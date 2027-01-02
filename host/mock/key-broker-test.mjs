@@ -590,6 +590,41 @@ try {
     return { status: res.status, json: await res.json() }
   }
 
+  // Keep an old binding with no local record and require separate explicit removal.
+  const slot = 'openai-compatible'
+  await brokerClient.setKey({ provider: slot, baseURL: urlA, apiKey: hostedSecretA })
+  const conflict = await apiPost('/host/settings/model', {
+    providers: [{ id: slot, baseURL: urlB, confirmPreviousBaseURL: '', brokerKey: hostedSecretB }],
+  })
+  assert.equal(conflict.json.code, 'broker_binding_conflict')
+  assert.equal((await brokerClient.status()).providers[slot].boundBaseURL, urlA)
+  await brokerClient.clearKey({ provider: slot })
+
+  // Hold the remote write while racing a second save and local authorization.
+  const originalSetKey = brokerClient.setKey
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  brokerClient.setKey = async () => {
+    started.resolve()
+    await release.promise
+    throw Object.assign(new Error('Synthetic broker failure'), { statusCode: 503 })
+  }
+  const write = apiPost('/host/settings/model', { providers: [
+    { id: 'deepseek', apiKey: legacyDiskSecret },
+    { id: slot, baseURL: urlA, confirmPreviousBaseURL: '', brokerKey: hostedSecretA },
+  ] })
+  try {
+    assert.equal(await Promise.race([started.promise, write]), undefined)
+    assert.equal((await apiPost('/app/sandbox/authorize-local', { acceptHostFileAccess: true })).status, 409)
+    assert.equal((await apiPost('/host/settings/model', {})).status, 409)
+  } finally {
+    release.resolve()
+    brokerClient.setKey = originalSetKey
+  }
+  assert.equal((await write).status, 503)
+  assert.equal(host.context.sandbox.localAuthorized, false)
+  assert.equal((await apiPost('/host/settings/model', {})).status, 200)
+
   assert.equal((await apiPost('/host/workspaces/create', { name: 'BrokerWS', root: work })).status, 200)
 
   const edge = process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
