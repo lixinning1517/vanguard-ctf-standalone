@@ -13,7 +13,7 @@ import { ChallengeComposerModal, EditChallengeModal } from './components/Challen
 import { AppSettingsModal, ModelSettingsModal } from './components/SettingsModals'
 import { WorkspaceCreateModal, WorkspaceSettingsModal } from './components/WorkspaceModals'
 import { Alert, Spinner, ToastViewport } from './components/ui'
-import { SandboxSupportBanner } from './components/SandboxSupport'
+import { LocalExecutionBanner } from './components/LocalExecutionBanner'
 
 type Route =
   | { view: 'workspace' }
@@ -122,7 +122,7 @@ export default function App() {
         onOpenLegacy={() => { void openLegacy() }}
       />
       <div className="app-main">
-        <SandboxSupportBanner />
+        <LocalExecutionBanner />
         {activeId && recoveryWarning ? <Alert kind="warning">{recoveryWarning}</Alert> : null}
         <div className="app-main-content">
           {fatalError && !activeId ? (

@@ -19,8 +19,6 @@ interface AppContextValue {
   recoveryWarning: string
   health: HealthInfo | null
   sandboxStatus: SandboxStatus | null
-  sandboxBusy: 'enable' | 'import' | null
-  wslInstallStarted: boolean
   settings: ModelSettings | null
   settingsError: string
   modelConfigured: boolean
@@ -34,8 +32,6 @@ interface AppContextValue {
   refreshAll: (options?: { initial?: boolean; quiet?: boolean }) => Promise<void>
   refreshSettings: () => Promise<void>
   refreshSandboxStatus: () => Promise<SandboxStatus | null>
-  enableWslSupport: () => Promise<void>
-  importBundledSandbox: () => Promise<void>
   activateWorkspace: (id: string) => Promise<void>
   createWorkspace: (input: WorkspaceCreateInput) => Promise<Workspace>
   subscribeSession: (listener: SessionListener) => () => void
@@ -59,8 +55,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [recoveryWarning, setRecoveryWarning] = useState('')
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null)
-  const [sandboxBusy, setSandboxBusy] = useState<'enable' | 'import' | null>(null)
-  const [wslInstallStarted, setWslInstallStarted] = useState(false)
   const [settings, setSettings] = useState<ModelSettings | null>(null)
   const [settingsError, setSettingsError] = useState('')
   const [sseConnected, setSseConnected] = useState(false)
@@ -105,42 +99,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.sandboxStatus()
       setSandboxStatus(next)
-      if (next?.wsl?.available) setWslInstallStarted(false)
       return next
     } catch {
       // The host may still be starting; keep the last known status.
       return null
     }
   }, [])
-
-  const enableWslSupport = useCallback(async () => {
-    if (sandboxBusy) return
-    setSandboxBusy('enable')
-    try {
-      const result = await api.enableWsl2Support()
-      setWslInstallStarted(true)
-      notify('success', result.message || '已发起 WSL2 安装/启用，请在 UAC 提示中确认；完成后重启电脑。')
-      await refreshSandboxStatus()
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setSandboxBusy(null)
-    }
-  }, [sandboxBusy, notify, refreshSandboxStatus])
-
-  const importBundledSandbox = useCallback(async () => {
-    if (sandboxBusy) return
-    setSandboxBusy('import')
-    try {
-      const result = await api.importBundledSandbox()
-      notify(result.started ? 'info' : 'success', result.message || (result.alreadyImported ? '已检测到离线 WSL2 沙盒并切换。' : '离线 WSL2 沙盒已就绪。'))
-      await refreshSandboxStatus()
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setSandboxBusy(null)
-    }
-  }, [sandboxBusy, notify, refreshSandboxStatus])
 
   const refreshAll = useCallback(async (options: { initial?: boolean; quiet?: boolean } = {}) => {
     const seq = ++refreshSeqRef.current
@@ -206,26 +170,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void refreshSandboxStatus()
     api.health().then(setHealth).catch(() => {})
   }, [refreshAll, refreshSettings, refreshSandboxStatus])
-
-  const sandboxImporting = Boolean(sandboxStatus?.import?.inProgress)
-  const sandboxPreparing = Boolean(
-    sandboxStatus?.isWindows
-    && sandboxStatus.setupRecommended
-    && ['local', 'blocked'].includes(sandboxStatus.mode)
-    && sandboxStatus.wsl?.available
-    && sandboxStatus.bundledRootfs?.exists
-    && !sandboxStatus.distroExists
-    && !sandboxStatus.import?.inProgress
-    && sandboxStatus.import?.ok !== false
-    && !sandboxStatus.import?.finishedAt
-  )
-  useEffect(() => {
-    if (!sandboxImporting && !sandboxPreparing) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshSandboxStatus()
-    }, sandboxImporting ? 2000 : 4000)
-    return () => window.clearInterval(timer)
-  }, [sandboxImporting, sandboxPreparing, refreshSandboxStatus])
 
   // SSE: state notifications trigger a debounced overview fetch; session events are incremental.
   useEffect(() => {
@@ -315,8 +259,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     recoveryWarning,
     health,
     sandboxStatus,
-    sandboxBusy,
-    wslInstallStarted,
     settings,
     settingsError,
     modelConfigured,
@@ -330,15 +272,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshAll,
     refreshSettings,
     refreshSandboxStatus,
-    enableWslSupport,
-    importBundledSandbox,
     activateWorkspace,
     createWorkspace,
     subscribeSession,
   }), [
     workspaces, activeId, activeWorkspace, overview, overviewLoading, initialLoading, refreshing, fatalError,
-    recoveryWarning, health, sandboxStatus, sandboxBusy, wslInstallStarted, settings, settingsError, modelConfigured, sseConnected, syncEpoch, theme, setTheme,
-    toasts, notify, dismissToast, refreshAll, refreshSettings, refreshSandboxStatus, enableWslSupport, importBundledSandbox, activateWorkspace, createWorkspace, subscribeSession,
+    recoveryWarning, health, sandboxStatus, settings, settingsError, modelConfigured, sseConnected, syncEpoch, theme, setTheme,
+    toasts, notify, dismissToast, refreshAll, refreshSettings, refreshSandboxStatus, activateWorkspace, createWorkspace, subscribeSession,
   ])
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

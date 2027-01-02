@@ -80,8 +80,11 @@ test('P0-01 explicit backend unavailable, queue, legacy, follow-up and immediate
     assert.equal(sandbox.sandboxStatus().mode, 'blocked')
     assert.equal(host.context.agents.list().length, 0)
   }
-  sandbox.info = { mode: 'docker', image: 'synthetic' }
-  sandbox.createMcpClientFor = () => { throw new Error('guest unavailable') }
+  // Exercise the retained development backend separately from desktop permissions.
+  const guest = new SandboxManager({ forkRoot: root, preferredMode: 'local', home: host.home })
+  guest.info = { mode: 'docker', image: 'synthetic' }
+  guest.createMcpClientFor = () => { throw new Error('guest unavailable') }
+  host.context.sandbox = guest
   let calls = 0
   host.context.mcp.callTool = async () => { calls++ }
   const sample = { absDir: root, attachments: [{ file: 'dummy.txt' }] }

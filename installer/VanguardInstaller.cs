@@ -15,7 +15,7 @@ static class InstallerProgram
     public const string ExeName = "CUSTCTF.exe";
     public const string LegacyExeName = "VanguardCTF.exe";
     public const string FolderName = "CUSTCTF";
-    public const string ProductVersion = "0.5.2";
+    public const string ProductVersion = "0.5.3";
 
     [STAThread]
     static int Main(string[] args)

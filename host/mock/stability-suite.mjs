@@ -12,7 +12,7 @@ fs.mkdirSync(shots)
 const tests = [
   'security-test', 'reliability-test', 'session-persist-test', 'budget-test',
   'workspace-api-test', 'workspace-migration-test', 'agent-no-step-limit-test',
-  'sandbox-lifecycle-test', 'sandbox-setup-test', 'sandbox-smoke-test',
+  'desktop-local-test', 'sandbox-lifecycle-test', 'sandbox-setup-test', 'sandbox-smoke-test',
   'tool-enhancement-test', 'mcp-skill-test', 'ui-v2-nomodel-test',
   'ui-v2-controls-test', 'ui-v2-test', 'ui-sandbox-setup-test',
   'model-catalog-test', 'electron-v2-smoke', 'windows-vault-test',

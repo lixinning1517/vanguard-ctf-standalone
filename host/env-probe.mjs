@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { bundledPython, defaultPython } from './config.mjs'
-import { listWslDistrosAsync, readComputeConfig } from '../dsh-ctf/lib/compute.js'
+import { readComputeConfig } from '../dsh-ctf/lib/compute.js'
 
 const CORE_LIBRARIES = [
   'dpkt', 'lief', 'unicorn', 'capstone', 'pefile', 'scapy',
@@ -48,29 +48,6 @@ function probePython(pythonExe) {
       missing: [...CORE_LIBRARIES],
       error: shortError(error),
     }
-  }
-}
-
-async function probeWsl(home) {
-  const cfg = readComputeConfig(home)
-  const configuredDistro = String(cfg.wslDistro || 'Kali-Linux').trim() || 'Kali-Linux'
-  if (process.platform !== 'win32') {
-    return { enabled: Boolean(cfg.wslEnabled), available: false, distro: configuredDistro, distros: [], reason: 'not-windows' }
-  }
-  let distros = []
-  try { distros = await listWslDistrosAsync() } catch { distros = [] }
-  const names = distros.map(item => item.name).filter(Boolean)
-  const match = distros.find(item => String(item.name || '').toLowerCase() === configuredDistro.toLowerCase())
-  let reason = ''
-  if (!cfg.wslEnabled) reason = '算力配置已关闭 WSL 联动'
-  else if (!match) reason = names.length ? `未找到配置的 ${configuredDistro}（检测到：${names.join('、')}）` : '未检测到任何 WSL 分发版'
-  return {
-    enabled: Boolean(cfg.wslEnabled),
-    available: Boolean(cfg.wslEnabled && match),
-    distro: configuredDistro,
-    state: match?.state || null,
-    distros: names,
-    reason,
   }
 }
 
@@ -137,11 +114,7 @@ function buildSummary(probe) {
   } else {
     lines.push(`- MCP Python：${probe.python.exe}；依赖探测失败（${probe.python.error || '未知错误'}），可按工具实际返回判断。`)
   }
-  if (probe.wsl.available) {
-    lines.push(`- WSL：${probe.wsl.distro} 可用（状态 ${probe.wsl.state || '未知'}）；需要 Linux 工具链时可用 vanguard_ctf_wsl_safe_run。`)
-  } else {
-    lines.push(`- WSL：不可用${probe.wsl.reason ? `（${probe.wsl.reason}）` : ''}；不要调用 vanguard_ctf_wsl_safe_run，也不要假设 Kali 工具可用。`)
-  }
+  lines.push(`- 仅使用当前系统环境，不调用 WSL 或 Docker。`)
   if (probe.remote.enabled && probe.remote.count > 0) {
     lines.push(`- 远端算力节点：${probe.remote.count} 个已启用（${probe.remote.names.join('、')}）；确需重算力时可用 remote_server_ops。`)
   } else {
@@ -167,11 +140,7 @@ export async function probeHostEnvironment({ forkRoot, home, python, mcp, contro
   const pythonExe = python || defaultPython(forkRoot)
   let referenceCards = 0
   try { referenceCards = fs.readdirSync(refsDir).filter(name => name.endsWith('.md')).length } catch { referenceCards = 0 }
-  const wslTask = probeWsl(home).catch(error => ({
-    enabled: false, available: false, distro: '', distros: [], reason: shortError(error),
-  }))
-  const arsenalTask = probeArsenal(mcp)
-  const [wsl, arsenal] = await Promise.all([wslTask, arsenalTask])
+  const arsenal = await probeArsenal(mcp)
   const probe = {
     generatedAt,
     generatedAtLocal: localTime(generatedAt),
@@ -182,7 +151,7 @@ export async function probeHostEnvironment({ forkRoot, home, python, mcp, contro
     referenceCards,
     python: { ...probePython(pythonExe), bundled: Boolean(bundledPython(forkRoot)) && path.resolve(pythonExe).toLowerCase() === path.resolve(bundledPython(forkRoot)).toLowerCase() },
     mcp: { ready: Boolean(mcp?.ready), tools: Array.isArray(mcp?.tools) ? mcp.tools.length : 0 },
-    wsl,
+    wsl: { enabled: false, available: false, distro: '', distros: [], reason: 'local_only' },
     remote: probeRemote(controller, home),
     arsenal,
   }

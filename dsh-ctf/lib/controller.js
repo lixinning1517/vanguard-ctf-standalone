@@ -3004,7 +3004,8 @@ export class CtfController {
     const cfg = readComputeConfig(this.home)
     const savedNodes = this.computeStore.listMasked()
     const sshConfigNodes = cfg.discoverSshConfig === true ? this._cachedSshConfigHosts(fresh) : []
-    const wslDistros = this._cachedWslDistros(fresh)
+    const wslEnabled = cfg.wslEnabled && this.ctx.wslSupported !== false
+    const wslDistros = wslEnabled ? this._cachedWslDistros(fresh) : []
     const probes = {}
     for (const [k, v] of this.computeProbes.entries()) probes[k] = v
     return {
@@ -3013,12 +3014,14 @@ export class CtfController {
       savedNodes,
       sshConfigNodes,
       nodes: [...savedNodes, ...sshConfigNodes],
+      wslEnabled,
       wslDistros,
       probes,
     }
   }
 
   async computeUiAsync(fresh = false) {
+    if (this.ctx.wslSupported === false) return this.computeUi(fresh)
     if (fresh || !this._wslCache.ts || (Date.now() - this._wslCache.ts) > 5 * 60 * 1000) {
       const data = await listWslDistrosAsync()
       this._wslCache = { ts: Date.now(), data, loading: false }
@@ -3067,6 +3070,7 @@ export class CtfController {
   async probeCompute({ target = 'wsl', distro = '', nodeId = '', sshConfigPath = '' } = {}) {
     const cfg = readComputeConfig(this.home)
     if (target === 'wsl') {
+      if (this.ctx.wslSupported === false) throw new Error('当前版本不支持 WSL 联动')
       if (!cfg.wslEnabled) throw new Error('WSL-Kali 联动已关闭，请先在「算力中心」启用')
       const useDistro = String(distro || cfg.wslDistro || 'Kali-Linux').trim()
       const { data } = await runCtfkitJson(['wslrun', '--probe', '--distro', useDistro], {
@@ -3119,6 +3123,7 @@ export class CtfController {
     let usedDistro = ''
 
     if (target === 'wsl') {
+      if (this.ctx.wslSupported === false) throw new Error('当前版本不支持 WSL 联动')
       if (!cfg.wslEnabled) throw new Error('WSL-Kali 联动已关闭，请先在「算力中心」启用')
       usedDistro = cfg.wslDistro || 'Kali-Linux'
       workdir = `${String(cfg.wslWorkRoot || '/tmp/ctf-work').replace(/\/+$/, '')}/${safeCid}`
@@ -3197,6 +3202,7 @@ export class CtfController {
 
     let resData = null
     if (target === 'wsl') {
+      if (this.ctx.wslSupported === false) throw new Error('当前版本不支持 WSL 联动')
       if (!cfg.wslEnabled) throw new Error('WSL-Kali 联动已关闭，请先在「算力中心」启用')
       const usedDistro = cfg.wslDistro || 'Kali-Linux'
       const args = ['wslrun', '--pull-src', rp, '--pull-dst', dstDir, '--distro', usedDistro]

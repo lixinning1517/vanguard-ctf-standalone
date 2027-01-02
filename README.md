@@ -18,11 +18,11 @@
 </div>
 
 > [!NOTE]
-> **独立桌面应用 Vanguard CTF Standalone 0.4.0**
+> **CUST CTF 0.5.3 独立桌面版**
 >
-> 本分支正在开发 [v0.4.1 安全修复](docs/V0.4.1_SECURITY_REVIEW.md)。显式指定的沙盒不可用时阻止执行。本地运行需要单独授权，仍可访问当前用户的文件。浏览器请使用本次启动打印的完整链接。
+> 本版本仅提供本机执行。启动时不检测 Docker 或 WSL，不会安装或导入 Linux 环境。执行命令前需单独授权，本次授权适用于所有工作空间，重启后失效。命令可读写当前用户文件和访问网络，请仅处理可信内容。若配置要求隔离执行，任务会被阻止。
 >
-> 本仓库当前同时是独立的 Windows 桌面应用源码：Electron 外壳 + 自带 Agent 运行时与内嵌 Python，不依赖 DSH。0.2.0 新增现代化三栏工作台、多工作空间隔离、本地附件导入/批量建题、独立题目会话、SSE 实时时间线、文件预览、进展/题解/用量面板、深浅主题；0.2.1 移除解题 Agent 的默认每轮步数上限；0.3.0 增加工具使用增强（MCP 相对路径解析与错误引导、Router 名称/技能对齐、启动环境实况探针、生产级解题提示词、0 步自动预分诊、停滞唤醒），并加入可选的 Linux 执行沙盒（Docker 或 WSL2+bwrap，本地执行平滑回退）；0.3.1 修复 WSL2 沙盒的 `/work` 属主和 `/run`、`/home/ctf` 隔离，补齐 `cmake`，并增加单题沙盒回收、离线静态题的 `web_fetch` 禁用与搜索引擎硬拦截、以及自动解包后的路由和首步载荷提示刷新；0.4.0 将沙盒镜像改为多阶段瘦身构建，离线内置 `runtime/vanguard-rootfs.tar.gz`，首次启动自动静默导入 WSL2，实现免 Docker 开箱即用，并新增 WSL2 内核检测/一键启用入口、`/app/sandbox/*` 接口与 GitHub Actions 云端真实隔离构建。
+> 沙盒实现与开发测试仍在仓库中，安装包不携带管理器或镜像。下方有关 WSL、Docker 的旧版介绍和截图供历史开发参考。详见 [0.5.3 回归记录](docs/STABILITY_CHECKPOINTS.md)。
 >
 > 新界面说明与验收见 **[docs/UI_V2.md](docs/UI_V2.md)**，独立宿主运行/打包/旧数据迁移见 **[host/README.md](host/README.md)**，沙盒构建与安全边界见 **[sandbox/README.md](sandbox/README.md)**，工具使用审计复核见 **[docs/TOOL_USAGE_AUDIT.md](docs/TOOL_USAGE_AUDIT.md)**。
 >

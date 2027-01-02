@@ -82,7 +82,7 @@ export class McpClient {
           }, 15000)
           this._notify('notifications/initialized', {})
           const result = await this._request('tools/list', {}, 15000)
-          this.tools = Array.isArray(result?.tools) ? result.tools : []
+          this.tools = Array.isArray(result?.tools) ? result.tools.filter(tool => tool.name !== 'wsl_safe_run') : []
           this.ready = true
           if (!settled) { settled = true; resolve(this) }
         } catch (error) {
@@ -167,6 +167,7 @@ export class McpClient {
   }
 
   async callTool(name, args, signal) {
+    if (name === 'wsl_safe_run') throw new Error('当前版本不提供 WSL 联动')
     if (!this.ready) await this.start()
     const result = await this._request('tools/call', { name, arguments: args || {} }, this.timeoutMs, signal)
     const text = Array.isArray(result?.content)

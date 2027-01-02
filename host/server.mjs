@@ -88,11 +88,11 @@ export async function startHost(options = {}) {
   }
   try {
     const probe = await context.refreshEnvProbe()
-    console.log(`[host] env probe: WSL=${probe.wsl.available ? probe.wsl.distro : 'unavailable'} remoteNodes=${probe.remote.count} arsenal=${probe.arsenal.available ?? '?'}/${probe.arsenal.total ?? '?'} pythonMissing=${probe.python.missing.join(',') || 'none'}`)
+    console.log(`[host] env probe: remoteNodes=${probe.remote.count} arsenal=${probe.arsenal.available ?? '?'}/${probe.arsenal.total ?? '?'} pythonMissing=${probe.python.missing.join(',') || 'none'}`)
   } catch (error) {
     console.error('[host] env probe failed:', error?.message ?? error)
   }
-  console.log(`[host] sandbox: ${context.sandbox?.describe?.().mode || 'local'}${context.sandbox?.describe?.().reason ? ' (' + context.sandbox.describe().reason + ')' : ''}`)
+  console.log(`[host] execution: ${context.sandbox?.describe?.().mode || 'local'}${context.sandbox?.describe?.().reason ? ' (' + context.sandbox.describe().reason + ')' : ''}`)
 
   function json(res, status, value) {
     if (res.headersSent) return
@@ -648,7 +648,7 @@ export async function startHost(options = {}) {
               target.apiKeyEnv = ''
             }
             if (typeof item.apiKey === 'string' && item.apiKey.trim()) {
-              if (context.sandbox.localAuthorized) throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。请重启后在沙盒模式下保存。')
+              if (context.sandbox.localAuthorized) throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。如需保存，请重启应用并保持本机执行未授权。')
               target.apiKey = item.apiKey.trim()
             }
             if (item.clearKey === true) target.apiKey = ''
@@ -852,30 +852,6 @@ export async function startHost(options = {}) {
     try {
       fs.writeFileSync(path.join(home, 'README.txt'), 'Vanguard CTF standalone data directory.\nSet provider API keys in providers.json or via DEEPSEEK_API_KEY / ZHIPU_API_KEY.\n')
     } catch { /* ignore */ }
-  }
-
-  // First-run offline WSL2 setup: import the bundled rootfs silently in the
-  // background. No admin rights, network or user interaction are required.
-  // The UI polls /app/sandbox/status while the import is in progress.
-  if (process.platform === 'win32' && context.sandbox?.ensureBundledWslImported) {
-    try {
-      const autoImport = context.sandbox.ensureBundledWslImported({ trigger: 'startup' })
-      autoImport?.then?.(result => {
-        if (result?.ok && result?.imported) {
-          console.log(`[host] offline WSL2 sandbox ready: ${context.sandbox.describe().distro}`)
-        } else if (result?.ok && result?.alreadyImported) {
-          console.log(`[host] WSL2 sandbox already imported: ${context.sandbox.describe().distro}`)
-        } else if (result && !result.skipped) {
-          console.error('[host] offline WSL2 sandbox import failed:', result.error || result.message || 'unknown error')
-        } else if (result?.reason && !['sandbox_disabled_by_config', 'docker_active', 'not_windows'].includes(result.reason)) {
-          console.log(`[host] offline WSL2 auto-import skipped: ${result.reason}`)
-        }
-      }).catch(error => {
-        console.error('[host] offline WSL2 auto-import failed:', error?.message ?? error)
-      })
-    } catch (error) {
-      console.error('[host] offline WSL2 auto-import failed to start:', error?.message ?? error)
-    }
   }
 
   return {

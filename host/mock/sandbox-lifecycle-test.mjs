@@ -118,7 +118,7 @@ try {
   originalSandboxDispose = sandbox.disposeChallenge
   sandbox.disposeChallenge = (challengeRoot) => {
     sandboxDisposeEvents.push(String(challengeRoot || ''))
-    return originalSandboxDispose.call(sandbox, challengeRoot)
+    return originalSandboxDispose?.call(sandbox, challengeRoot)
   }
 
   // Fake model: report a synthetic flag on the first call. The follow-up

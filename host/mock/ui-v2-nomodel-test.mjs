@@ -76,7 +76,7 @@ try {
     if (host.context.llm.provider('deepseek').baseURL !== address) throw new Error('confirmed URL was not saved')
     host.context.sandbox.info = { mode: 'blocked', reason: 'docker_image_missing:synthetic' }
     await page.reload()
-    await page.getByText('任务已阻止 · 未找到 Docker 镜像', { exact: false }).waitFor({ timeout: 5000 })
+    await page.getByText('任务已阻止 · 当前配置要求隔离执行', { exact: false }).waitFor({ timeout: 5000 })
     if (await consent.count()) throw new Error('blocked backend offered local override')
     console.log('UI_V2_NOMODEL_PASS')
     console.log('console errors:', errors.length)

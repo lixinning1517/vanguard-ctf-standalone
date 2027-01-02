@@ -3,7 +3,7 @@ name: Build and verify CUST CTF Windows installer
 "on":
   push:
     branches:
-      - checkpoints/v0.5.1
+      - checkpoints/v0.5.3
     paths:
       - "installer/**"
       - "scripts/**"
@@ -14,11 +14,11 @@ name: Build and verify CUST CTF Windows installer
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-installer:
-    name: Build CUST-CTF-Setup-0.5.1.exe and run installed E2E smoke
+    name: Build CUST-CTF-Setup-0.5.3.exe and run installed E2E smoke
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -63,7 +63,7 @@ jobs:
           try {
             foreach ($entry in $archive.Entries) {
               $norm = $entry.FullName -replace '\\', '/'
-              if ($norm.StartsWith('resources/app/runtime/') -and $entry.Name -ne '') {
+              if ($norm.StartsWith('resources/app/runtime/python/') -and $entry.Name -ne '') {
                 $rel = $norm.Substring('resources/app/'.Length) -replace '/', '\'
                 $dest = Join-Path $PWD $rel
                 $destDir = Split-Path -Parent $dest
@@ -79,14 +79,8 @@ jobs:
 
           Remove-Item -LiteralPath $oldSetup, $oldZip -Force -ErrorAction SilentlyContinue
           if (!(Test-Path -LiteralPath 'runtime\python\python.exe')) { throw 'runtime\python\python.exe missing' }
-          if (!(Test-Path -LiteralPath 'runtime\vanguard-rootfs.tar.gz')) { throw 'runtime\vanguard-rootfs.tar.gz missing' }
-          $rHash = (Get-FileHash -LiteralPath 'runtime\vanguard-rootfs.tar.gz' -Algorithm SHA256).Hash.ToLowerInvariant()
-          Write-Host "Verified vanguard-rootfs.tar.gz sha256: $rHash"
-          if ($rHash -ne '4fcf8d32ddea6c06dad5bee112ac1e1bd8a554a4ace2f3d9eebb1104c3e2fe3a') {
-            throw "Unexpected rootfs hash: $rHash"
-          }
 
-      - name: Build portable folder and CUST-CTF-Setup-0.5.1.exe
+      - name: Build portable folder and CUST-CTF-Setup-0.5.3.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,7 +98,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.1.exe').Path
+            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.3.exe').Path
             $pProc = Start-Process -FilePath $setup -ArgumentList @("/PREVIEW=$PWD\dist\installer-ui-preview.png") -Wait -PassThru
             if ($pProc.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'dist\installer-ui-preview.png')) {
               throw "installer-ui-preview.png generation failed (exit $($pProc.ExitCode))"
@@ -124,15 +118,16 @@ jobs:
             if (!(Test-Path -LiteralPath $installedExe)) {
               throw "Installed CUSTCTF.exe missing at $installedExe"
             }
-            if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\vanguard-rootfs.tar.gz'))) {
-              throw 'Installed bundled rootfs missing'
+            $app = Join-Path $parentDir 'CUSTCTF\resources\app'
+            foreach ($item in 'sandbox', 'host\sandbox.mjs', 'runtime\vanguard-rootfs.tar', 'runtime\vanguard-rootfs.tar.gz') {
+              if (Test-Path -LiteralPath (Join-Path $app $item)) { throw "Unexpected sandbox payload: $item" }
             }
             if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\python\python.exe'))) {
               throw 'Installed bundled python.exe missing'
             }
 
             $env:VANGUARD_ELECTRON_EXE = $installedExe
-            $env:VANGUARD_SANDBOX = 'local'
+            Remove-Item Env:VANGUARD_SANDBOX -ErrorAction SilentlyContinue
             & node host\mock\electron-v2-smoke.mjs "$PWD\dist\windows-installed-electron.png"
             if ($LASTEXITCODE -ne 0) { throw "Installed CUSTCTF.exe Electron smoke test failed ($LASTEXITCODE)" }
 
@@ -148,27 +143,9 @@ jobs:
         with:
           name: cust-ctf-windows-installer
           path: |
-            dist/CUST-CTF-Setup-0.5.1.exe
-            dist/CUST-CTF-Setup-0.5.1.exe.sha256
+            dist/CUST-CTF-Setup-0.5.3.exe
+            dist/CUST-CTF-Setup-0.5.3.exe.sha256
             dist/installer-ui-preview.png
             dist/windows-installed-electron.png
           if-no-files-found: error
           retention-days: 30
-
-      - name: Publish preview installer asset
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.5.1-cust
-          target_commitish: ${{ github.sha }}
-          name: CUST CTF 0.5.1 Installer Preview
-          prerelease: true
-          body: |
-            CUST CTF v0.5.1 Windows 安装包构建产物（分支 `checkpoints/v0.5.1`，提交 `${{ github.sha }}`）。
-            - 安装器：`CUST-CTF-Setup-0.5.1.exe`（长理校徽图标 + 升级深色安装界面）
-            - 主程序与快捷方式：`CUSTCTF.exe` / `CUST CTF.lnk`
-          files: |
-            dist/CUST-CTF-Setup-0.5.1.exe
-            dist/CUST-CTF-Setup-0.5.1.exe.sha256
-            dist/installer-ui-preview.png
-            dist/windows-installed-electron.png
-          fail_on_unmatched_files: true

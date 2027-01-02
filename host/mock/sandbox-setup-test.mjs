@@ -179,53 +179,14 @@ try {
   fs.mkdirSync(home, { recursive: true })
   host = await startHost({ home, port: 0 })
   const base = 'http://127.0.0.1:' + host.port
-  const sandbox = host.context.sandbox
-  const fakeStatus = {
-    ok: true,
-    platform: 'win32',
-    isWindows: true,
-    mode: 'local',
-    reason: 'test_local',
-    preferredMode: 'auto',
-    distro: 'vanguard-ctf-box',
-    distroExists: false,
-    wslDistros: [],
-    wsl: { available: false, installed: false, kernelVersion: '', wslVersion: '', defaultVersion: null, reason: 'wsl_not_installed' },
-    bundledRootfs: { exists: true, path: 'C:/fake/vanguard-rootfs.tar.gz', filename: 'vanguard-rootfs.tar.gz', sizeBytes: 123, compressed: true },
-    import: { inProgress: false, startedAt: null, finishedAt: null, ok: null, error: '', message: '', trigger: '', installDir: 'C:/fake/wsl-box' },
-    setupRecommended: true,
-    canEnableWsl2: true,
-    canImportBundled: false,
+  const headers = { 'x-vanguard-token': host.token, 'content-type': 'application/json' }
+  const status = await fetch(base + '/app/sandbox/status', { headers }).then(r => r.json())
+  assert(status.ok && status.mode === 'local' && !status.localAuthorized, 'expected unauthorized local mode')
+  assert(!('wsl' in status) && !('bundledRootfs' in status), 'desktop still exposes setup metadata')
+  for (const action of ['enable-wsl', 'import-bundled']) {
+    const response = await fetch(base + '/app/sandbox/' + action, { method: 'POST', headers, body: '{}' })
+    assert(response.status === 410 && (await response.json()).code === 'setup_removed', 'setup endpoint still active')
   }
-  sandbox.sandboxStatus = () => fakeStatus
-
-  const statusResponse = await fetch(base + '/app/sandbox/status', { headers: { 'x-vanguard-token': host.token } }).then(r => r.json())
-  assert(statusResponse.ok && statusResponse.isWindows && statusResponse.mode === 'local' && statusResponse.wsl.available === false, 'GET /app/sandbox/status response is wrong: ' + JSON.stringify(statusResponse))
-
-  let enableCalled = false
-  sandbox.installWsl2Support = async () => {
-    enableCalled = true
-    return { ok: true, started: true, requiresRestart: true, message: 'fake enable' }
-  }
-  const enableResponse = await fetch(base + '/app/sandbox/enable-wsl', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
-  assert(enableCalled && enableResponse.ok && enableResponse.started && enableResponse.requiresRestart, 'POST /app/sandbox/enable-wsl did not call installWsl2Support: ' + JSON.stringify(enableResponse))
-
-  const importOptions = []
-  sandbox.ensureBundledWslImported = async (options) => {
-    importOptions.push(options)
-    return { ok: true, imported: true, mode: 'wsl', distro: 'vanguard-ctf-box' }
-  }
-  const importResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' }).then(r => r.json())
-  assert(importResponse.ok && importResponse.imported && importOptions.length === 1 && importOptions[0].force === true && importOptions[0].trigger === 'manual', 'POST /app/sandbox/import-bundled did not start the forced import: ' + JSON.stringify({ importResponse, importOptions }))
-
-  let releaseImport
-  const pendingImport = new Promise(resolve => { releaseImport = resolve })
-  sandbox.sandboxStatus = () => ({ ...fakeStatus, import: { ...fakeStatus.import, inProgress: true, startedAt: new Date().toISOString() } })
-  sandbox.ensureBundledWslImported = () => pendingImport
-  const startedResponse = await fetch(base + '/app/sandbox/import-bundled', { method: 'POST', headers: { 'x-vanguard-token': host.token, 'content-type': 'application/json' }, body: '{}' })
-  const startedBody = await startedResponse.json()
-  assert(startedResponse.status === 202 && startedBody.ok && startedBody.started, 'running import should return 202 started: ' + JSON.stringify({ status: startedResponse.status, startedBody }))
-  releaseImport({ ok: true })
 
   console.log('SANDBOX_SETUP_PASS')
 } finally {

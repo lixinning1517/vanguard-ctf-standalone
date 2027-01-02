@@ -37,7 +37,7 @@ export function ChallengeCard({ challenge, view, onOpen, onEdit, onOpenDirectory
   const color = Object.prototype.hasOwnProperty.call(CATEGORY_COLORS, category) ? CATEGORY_COLORS[category] : '#599694'
   const Icon = CATEGORY_ICONS.get(category) || Blocks
   const files = challenge.attachments?.length || 0
-  const safety = sandboxStatus?.mode === 'local' ? '本地 · 非沙盒' : sandboxStatus?.mode === 'blocked' ? '沙盒不可用' : ''
+  const safety = sandboxStatus?.mode === 'local' ? '本机 · 无隔离' : sandboxStatus?.mode === 'blocked' ? '执行已阻止' : ''
   const modelName = challenge.currentModel?.model || ''
   const usage = [
     challenge.currentModel ? `${challenge.currentModel.provider} / ${modelName}` : '尚未选择模型',

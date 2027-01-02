@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { LocalPermissions } from './local-execution.mjs'
 import { McpClient } from './mcp.mjs'
 import { guestToHostPath, hostToGuestPath, resolveMcpPathArgs } from './paths.mjs'
 
@@ -267,16 +268,15 @@ export function detectSandboxMode(preferred = process.env.VANGUARD_SANDBOX || 'a
   return { mode: 'local', reason: 'no_sandbox_backend_ready' }
 }
 
-export class SandboxManager {
+export class SandboxManager extends LocalPermissions {
   constructor({ forkRoot, preferredMode = process.env.VANGUARD_SANDBOX || 'auto', home = '', platform = process.platform } = {}) {
+    super(home)
     this.forkRoot = forkRoot
     this.presetDir = path.join(forkRoot, 'dsh-guosai-preset')
-    this.home = home
     this.preferredMode = preferredMode
     this.platform = platform
     this.wslDistro = process.env.VANGUARD_SANDBOX_WSL || DEFAULT_WSL_DISTRO
     this.info = detectSandboxMode(preferredMode)
-    this.localAuthorized = false
     this.containers = new Map()
     this.wslMounts = new Map()
     this._wslKernelCache = null
@@ -297,44 +297,8 @@ export class SandboxManager {
     return this.info.mode === 'docker' || this.info.mode === 'wsl'
   }
 
-  // Permission belongs to this running host only. Never restore it from a workspace.
-  authorizeLocal() {
-    if (this.info.mode !== 'local') {
-      throw Object.assign(new Error('当前模式不允许本地执行'), { code: 'local_mode_disabled', statusCode: 409 })
-    }
-    this.checkLocalConfig()
-    this.localAuthorized = true
-  }
-
-  checkLocalConfig() {
-    // A shell running as the user can read any plaintext credentials on disk.
-    // Refuse local execution even with consent if our config contains a key.
-    const file = path.join(this.home, 'providers.json')
-    let safe = false
-    try {
-      const config = JSON.parse(fs.readFileSync(file, 'utf8'))
-      safe = Array.isArray(config.providers) && config.providers.every(p => !p.apiKey && !p.sealedKey)
-    } catch (error) { safe = error.code === 'ENOENT' }
-    if (!safe) {
-      throw Object.assign(new Error('providers.json 含有密钥或无法安全读取。请使用沙盒，或清除已保存的密钥并改用环境变量。'), {
-        code: 'local_credentials_present', statusCode: 403,
-      })
-    }
-  }
-
   assertExecutionAllowed() {
-    if (this.isSandboxed()) return
-    if (this.info.mode !== 'local') {
-      throw Object.assign(new Error('指定沙盒不可用，已阻止执行（' + this.info.reason + '）。请修复配置并重启应用。'), {
-        code: 'sandbox_unavailable', statusCode: 409,
-      })
-    }
-    if (!this.localAuthorized) {
-      throw Object.assign(new Error('本地执行没有沙盒隔离。请先确认风险，或启用沙盒。'), {
-        code: 'local_consent_required', statusCode: 403,
-      })
-    }
-    this.checkLocalConfig()
+    if (!this.isSandboxed()) super.assertExecutionAllowed()
   }
 
   describe() {

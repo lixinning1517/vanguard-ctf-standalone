@@ -7,7 +7,7 @@ import { Agent } from './agent.mjs'
 import { McpClient } from './mcp.mjs'
 import { defaultPython } from './config.mjs'
 import { probeHostEnvironment } from './env-probe.mjs'
-import { SandboxManager } from './sandbox.mjs'
+import { LocalExecution } from './local-execution.mjs'
 import { WorkspaceStore } from './workspaces.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -141,7 +141,8 @@ export function createHostContext({ home, vault }) {
     home,
     logFile: path.join(home, 'logs', 'mcp.log'),
   })
-  const sandbox = new SandboxManager({ forkRoot, home, preferredMode: process.env.VANGUARD_SANDBOX || 'auto' })
+  // Keep the existing context key for the controller and the legacy UI.
+  const sandbox = new LocalExecution(home)
 
   const workspaceRegistry = {
     list: () => [...workspaces.values()],
@@ -266,6 +267,7 @@ export function createHostContext({ home, vault }) {
     agentDefaultModel,
     mcp,
     sandbox,
+    wslSupported: false,
   }
 
   const context = {
@@ -352,7 +354,7 @@ export function createHostContext({ home, vault }) {
       for (const agent of [...byId.values()]) {
         try { agent.dispose?.() } catch { /* ignore */ }
       }
-      try { sandbox.disposeAll() } catch { /* ignore */ }
+      try { context.sandbox.disposeAll?.() } catch { /* ignore */ }
     },
   }
 

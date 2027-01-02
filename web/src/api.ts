@@ -66,27 +66,6 @@ export const api = {
   sandboxStatus() {
     return request<SandboxStatus>('/app/sandbox/status')
   },
-  enableWsl2Support() {
-    return request<{
-      ok: boolean
-      started?: boolean
-      alreadyAvailable?: boolean
-      requiresRestart?: boolean
-      message?: string
-      status?: SandboxStatus
-    }>('/app/sandbox/enable-wsl', { method: 'POST', body: JSON.stringify({}), timeoutMs: 240000 })
-  },
-  importBundledSandbox() {
-    return request<{
-      ok: boolean
-      started?: boolean
-      imported?: boolean
-      alreadyImported?: boolean
-      message?: string
-      error?: string
-      status?: SandboxStatus
-    }>('/app/sandbox/import-bundled', { method: 'POST', body: JSON.stringify({}), timeoutMs: 60000 })
-  },
   settings() {
     return request<{ ok: boolean; model: ModelSettings }>('/host/settings')
   },

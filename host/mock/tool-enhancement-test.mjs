@@ -7,7 +7,7 @@ import path from 'node:path'
 import { startHost } from '../server.mjs'
 import { classifyAndRouteChallenge } from '../../dsh-ctf/lib/router.js'
 import { resolveMcpPathArgs, guestToHostPath, hostToGuestPath } from '../paths.mjs'
-import { detectSandboxMode } from '../sandbox.mjs'
+import { detectSandboxMode, SandboxManager } from '../sandbox.mjs'
 
 process.env.VANGUARD_SANDBOX = 'local'
 
@@ -247,8 +247,9 @@ try {
   if (stallAgent._planStallNudge(['bash'])) throw new Error('stall nudge should not fire a third time')
 
   // --- sandbox prompt mode (pure prompt check; no container is started) ----
-  const originalInfo = { ...host.context.sandbox.info }
+  const localExecution = host.context.sandbox
   try {
+    host.context.sandbox = new SandboxManager({ forkRoot: root, preferredMode: 'local', home })
     host.context.sandbox.info = { mode: 'docker', image: 'vanguard-ctf-sandbox:test', reason: '' }
     const sandboxPrompt = host.context.controller.buildChallengePrompt(stateChallenge)
     assert(sandboxPrompt.includes('工作目录（所有相对路径基准）：/work'), 'sandbox challenge prompt must show /work')
@@ -258,7 +259,7 @@ try {
     assert(sandboxSystem.includes('执行环境：Docker（镜像 vanguard-ctf-sandbox:test）'), 'sandbox system prompt missing Docker env')
     assert(sandboxSystem.includes('当前题目工作目录：`/work`'), 'sandbox system prompt must show /work')
   } finally {
-    host.context.sandbox.info = originalInfo
+    host.context.sandbox = localExecution
   }
 
   console.log('TOOL_ENHANCEMENT_PASS')

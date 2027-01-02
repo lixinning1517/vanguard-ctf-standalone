@@ -1,5 +1,11 @@
 # vanguard-ctf standalone host
 
+## 0.5.3 桌面版执行方式
+
+桌面和命令行宿主通过 [LocalExecution](local-execution.mjs) 校验本机授权，不再装载 [开发用 SandboxManager](sandbox.mjs)。设置要求 Docker、WSL 或强制隔离时，执行会被拒绝。授权后命令拥有当前用户权限，仅限可信题目。配置文件存在已保存的 API Key（含加密项）时不能授权本机执行，已授权时不能写入密钥。应用不会自行删除已有密钥。
+
+[打包脚本](../scripts/stage-desktop.mjs) 单独复制 Python 环境，排除 Linux 镜像、沙盒管理器和测试目录。旧版安装和导入接口返回 HTTP 410。下文为原有架构及历史版本说明，涉及自动导入、启用 WSL 和容器执行的步骤不适用于本版。
+
 独立宿主，用来替换 vanguard-ctf-dsh 对 DSH 的依赖。`dsh-ctf/` 与 `dsh-guosai-preset/` 保留自 vanguard-ctf-dsh，`host/` 提供 DSH 之后缺失的运行层：
 
 - SSE/HTTP 服务与 `/ctf-plugin/api/*` 路由（直接加载 vanguard 原 `index.js`）
@@ -7,7 +13,7 @@
 - 独立 Agent 运行时：OpenAI 兼容 `/chat/completions` + 流式工具调用循环
 - 内置工具：`bash`、`read_file`、`write_file`、`list_dir`、`web_fetch`、`skill`
 - 控制器通过 `agent.ctx.tools.register()` 注册的 `ctf_*` 工具自动可用
-- MCP：`host/mcp.mjs` 以 stdio 方式拉起 `vanguard_mcp.py`，暴露 28 个 `vanguard_ctf_*` 工具
+- MCP：`host/mcp.mjs` 以 stdio 方式拉起 `vanguard_mcp.py`，桌面版不提供 `wsl_safe_run`
 - skills：`skill({name})` 读取 `SKILL.md`，`skill({name, reference})` 读取参考卡（`guosai-2026` / `ctf-mobile`）
 
 ## 现代桌面工作台（0.3.x）

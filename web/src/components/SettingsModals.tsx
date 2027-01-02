@@ -4,7 +4,6 @@ import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
 import type { ModelSettings, ProviderInfo, Theme } from '../types'
 import { Alert, Button, Checkbox, Field, Modal, Select, TextInput } from './ui'
-import { SandboxSettingsSection } from './SandboxSupport'
 
 type Catalog = {
   available?: string[]
@@ -435,7 +434,6 @@ export function AppSettingsModal({ onClose, onOpenLegacy }: { onClose: () => voi
             ))}
           </div>
         </section>
-        <SandboxSettingsSection />
         <section className="settings-section">
           <div className="settings-section-title">高级功能</div>
           <div className="settings-row">
