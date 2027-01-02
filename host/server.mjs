@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { appHome, ensureConfig, bundledPython, saveConfig, normalizeLimits } from './config.mjs'
+import { parseBrokerBaseUrl } from './key-broker-protocol.mjs'
 import { discoverModels, parseProviderBaseUrl } from './model-catalog.mjs'
 import { createHostContext } from './context.mjs'
 import { createAppApi } from './app-api.mjs'
@@ -37,7 +38,8 @@ export async function startHost(options = {}) {
   const requestedPort = options.port !== undefined
     ? Number(options.port)
     : Number(process.env.VANGUARD_PORT || 17333)
-  const context = createHostContext({ home, vault: options.vault })
+  const context = createHostContext({ home, vault: options.vault, broker: options.broker })
+  await context.llm.refreshBrokerStatus()
 
   // Lightweight local debug log for agent tool calls and turn endings.
   // Never write credentials or API keys here.
@@ -275,21 +277,39 @@ export async function startHost(options = {}) {
 
   function maskedModelSettings() {
     const llm = context.llm
+    const brokerInfo = llm.brokerSummary()
     return {
       default: llm.currentSelection(),
       limits: llm.config.limits,
       localAuthorized: Boolean(context.sandbox?.sandboxStatus?.().localAuthorized),
       savedCredentialsPresent: Boolean(context.sandbox?.localCredentialsBlocked?.()),
+      broker: {
+        supported: Boolean(brokerInfo.supported),
+        available: Boolean(brokerInfo.available),
+        isolationVerified: Boolean(brokerInfo.isolationVerified),
+        reason: String(brokerInfo.reason || ''),
+        detail: String(brokerInfo.detail || ''),
+        serviceAccount: String(brokerInfo.serviceAccount || ''),
+        httpsOnly: brokerInfo.httpsOnly !== false,
+        quota: brokerInfo.quota || null,
+        usage: brokerInfo.usage || null,
+      },
       providers: llm.listProviders().map(item => {
         const provider = llm.provider(item.id)
+        const brokerRecord = llm.brokerProviderRecord(provider)
         return {
           id: provider.id,
           name: provider.name,
           baseURL: provider.baseURL,
           apiKeyEnv: provider.apiKeyEnv,
-          hasKey: Boolean(llm.apiKey(provider)),
+          hasKey: llm.hasConfiguredKey(provider),
           hasSavedKey: Boolean(String(provider.apiKey || '').trim()),
           hasSessionKey: llm.hasSessionKey(provider),
+          brokerManaged: Boolean(provider.brokerManaged),
+          hasBrokerKey: llm.hasBrokerKey(provider),
+          brokerIssue: llm.brokerIssue(provider),
+          brokerBoundURL: String(brokerRecord?.boundBaseURL || ''),
+          brokerOrphaned: Boolean(!provider.brokerManaged && brokerRecord?.configured),
           keySource: llm.keySource(provider),
           models: (provider.models || []).map(model => ({ id: model.id, name: model.name || model.id })),
         }
@@ -618,6 +638,7 @@ export async function startHost(options = {}) {
         return
       }
       if (req.method === 'GET' && url.pathname === '/host/settings') {
+        await context.llm.refreshBrokerStatus()
         json(res, 200, { ok: true, model: maskedModelSettings() })
         return
       }
@@ -625,7 +646,9 @@ export async function startHost(options = {}) {
         try {
           const body = await readBody(req)
           const llm = context.llm
-          // Validate the entire edit before changing the live provider or saving it.
+          await llm.refreshBrokerStatus()
+          const brokerState = llm.brokerSummary()
+          // Validate the entire edit before changing the live provider, calling the broker, or saving to disk.
           const next = structuredClone(llm.config)
           if (body.limits !== undefined) {
             if (!body.limits || typeof body.limits !== 'object' || Array.isArray(body.limits)) throw new Error('预算格式无效')
@@ -633,21 +656,28 @@ export async function startHost(options = {}) {
           }
           const changed = []
           const sessionOps = []
+          const brokerOps = []
           const providers = Array.isArray(body.providers) ? body.providers : []
           for (const item of providers) {
             if (!item || typeof item.id !== 'string') continue
             const target = next.providers.find(p => p.id === item.id)
             if (!target) continue
+            const existingBrokerRec = llm.brokerProviderRecord(target)
             const persistentKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : ''
             const ephemeralKey = typeof item.sessionKey === 'string' ? item.sessionKey.trim() : ''
-            if (persistentKey && ephemeralKey) {
-              throw new Error('同一个供应商不能同时设置永久保存与仅本次使用的密钥')
+            const hostedKey = typeof item.brokerKey === 'string' ? item.brokerKey.trim() : ''
+            const providedCount = [Boolean(persistentKey), Boolean(ephemeralKey), Boolean(hostedKey)].filter(Boolean).length
+            if (providedCount > 1) {
+              throw new Error('同一个供应商每次只能选择一种密钥保存或托管方式')
             }
             if (persistentKey && item.clearKey === true) {
               throw new Error('不能同时填写并清除已保存的密钥')
             }
             if (ephemeralKey && item.clearSessionKey === true) {
               throw new Error('不能同时填写并清除仅本次使用的密钥')
+            }
+            if (hostedKey && (item.clearBrokerKey === true || item.unbindBrokerLocal === true)) {
+              throw new Error('不能同时填写并清除或解绑服务托管密钥')
             }
             const address = typeof item.baseURL === 'string' && item.baseURL.trim()
             if (item.baseURL !== undefined && !address && target.baseURL) throw new Error('请填写完整的模型地址')
@@ -663,20 +693,63 @@ export async function startHost(options = {}) {
               target.apiKey = ''
               target.apiKeyEnv = ''
               sessionOps.push({ action: 'clear', id: target.id })
-            }
-            if (persistentKey) {
-              if (context.sandbox.localAuthorized) {
-                throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。请选择「仅本次使用」，或重启应用并保持本机执行未授权后再保存到本机。')
+              if ((target.brokerManaged || existingBrokerRec?.configured) && !hostedKey) {
+                if (item.unbindBrokerLocal === true) {
+                  target.brokerManaged = false
+                } else {
+                  brokerOps.push({ action: 'clear', id: target.id })
+                  target.brokerManaged = false
+                }
               }
-              target.apiKey = persistentKey
-              sessionOps.push({ action: 'clear', id: target.id })
             }
             if (item.clearKey === true) target.apiKey = ''
             if (item.clearSessionKey === true) sessionOps.push({ action: 'clear', id: target.id })
+            if (item.clearBrokerKey === true) {
+              brokerOps.push({ action: 'clear', id: target.id })
+              target.brokerManaged = false
+            } else if (item.unbindBrokerLocal === true) {
+              target.brokerManaged = false
+            }
+            if (persistentKey) {
+              if (context.sandbox.localAuthorized) {
+                throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。请选择「服务托管」或「仅本次使用」，或重启应用并保持本机执行未授权后再保存到本机。')
+              }
+              target.apiKey = persistentKey
+              if (target.brokerManaged) {
+                if (brokerState.available && brokerState.isolationVerified) {
+                  brokerOps.push({ action: 'clear', id: target.id })
+                }
+                target.brokerManaged = false
+              }
+              sessionOps.push({ action: 'clear', id: target.id })
+            }
             if (ephemeralKey) {
               if (!target.baseURL) throw new Error('请先填写完整的模型地址，再设置仅本次使用的密钥')
               parseProviderBaseUrl(target.baseURL)
               sessionOps.push({ action: 'set', id: target.id, baseURL: target.baseURL, apiKey: ephemeralKey })
+            }
+            if (hostedKey) {
+              if (!target.baseURL) throw new Error('请先填写完整的模型地址，再设置服务托管密钥')
+              parseBrokerBaseUrl(target.baseURL, { allowLoopbackHttp: brokerState.httpsOnly === false })
+              if (!llm.broker || !llm.broker.supported || !brokerState.available || !brokerState.isolationVerified) {
+                throw Object.assign(
+                  new Error(brokerState.detail || '独立密钥托管服务不可用或隔离校验未通过，已拒绝托管（不会退回明文保存）'),
+                  { code: brokerState.reason || 'broker_unavailable', statusCode: 503 },
+                )
+              }
+              const prevBrokerUrl = existingBrokerRec?.boundBaseURL || ''
+              const confirmPrev = prevBrokerUrl && prevBrokerUrl !== target.baseURL
+                ? (item.confirmPreviousBaseURL === prevBrokerUrl ? prevBrokerUrl : (addressChanged ? prevBrokerUrl : ''))
+                : (item.confirmPreviousBaseURL || '')
+              brokerOps.push({
+                action: 'set',
+                id: target.id,
+                baseURL: target.baseURL,
+                apiKey: hostedKey,
+                confirmPreviousBaseURL: confirmPrev,
+              })
+              target.brokerManaged = true
+              sessionOps.push({ action: 'clear', id: target.id })
             }
             if (Array.isArray(item.models)) {
               const models = item.models
@@ -687,7 +760,7 @@ export async function startHost(options = {}) {
               if (models.length) target.models = models
             }
             // Allow an unused custom slot, but validate even unchanged URLs from older settings.
-            if (!addressChanged && (target.baseURL || target.apiKey || ephemeralKey || target.models.length)) {
+            if (!addressChanged && (target.baseURL || target.apiKey || ephemeralKey || hostedKey || target.brokerManaged || target.models.length)) {
               parseProviderBaseUrl(target.baseURL)
             }
           }
@@ -701,6 +774,26 @@ export async function startHost(options = {}) {
               next.default = { provider, model }
             }
           }
+          if (brokerOps.length) {
+            if (!llm.broker || !llm.broker.supported) {
+              throw Object.assign(
+                new Error('独立密钥托管服务当前不可用，无法确认托管密钥操作。如需仅解除本地关联，请选择「仅本地解绑」。'),
+                { code: 'broker_unavailable', statusCode: 503 },
+              )
+            }
+            for (const op of brokerOps) {
+              if (op.action === 'clear') {
+                await llm.broker.clearKey({ provider: op.id })
+              } else if (op.action === 'set') {
+                await llm.broker.setKey({
+                  provider: op.id,
+                  baseURL: op.baseURL,
+                  apiKey: op.apiKey,
+                  confirmPreviousBaseURL: op.confirmPreviousBaseURL,
+                })
+              }
+            }
+          }
           const diskChanged = JSON.stringify(next) !== JSON.stringify(llm.config)
           if (diskChanged) {
             saveConfig(home, next, options.vault)
@@ -711,6 +804,7 @@ export async function startHost(options = {}) {
             if (op.action === 'clear') llm.clearSessionKey(op.id)
             else if (op.action === 'set') llm.setSessionKey(op.id, op.baseURL, op.apiKey)
           }
+          await llm.refreshBrokerStatus()
           if (changed.length) {
             try {
               fs.appendFileSync(path.join(logDir, 'provider-changes.jsonl'), JSON.stringify({ at: new Date().toISOString(), changed }) + '\n')
@@ -877,7 +971,7 @@ export async function startHost(options = {}) {
   console.log(`[host] provider config: ${configInfo.file}`)
   const llm = context.llm
   for (const p of llm.listProviders()) {
-    const configured = Boolean(llm.apiKey(llm.provider(p.id)))
+    const configured = llm.hasConfiguredKey(llm.provider(p.id))
     console.log(`[host] provider ${p.id} (${p.name}): ${configured ? 'API key ready' : 'API key missing — set ' + (llm.provider(p.id).apiKeyEnv || 'apiKey in providers.json')}`)
   }
   console.log(`[host] default model: ${llm.currentSelection().provider}/${llm.currentSelection().model}`)

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LocalLlm } from './llm.mjs'
+import { createKeyBrokerClient } from './key-broker-client.mjs'
 import { Agent } from './agent.mjs'
 import { McpClient } from './mcp.mjs'
 import { defaultPython } from './config.mjs'
@@ -17,12 +18,13 @@ function workspaceIdFor(real) {
   return 'ws_' + crypto.createHash('sha1').update(real.toLowerCase()).digest('hex').slice(0, 16)
 }
 
-export function createHostContext({ home, vault }) {
+export function createHostContext({ home, vault, broker }) {
   const listeners = new Map()
   const routes = []
   const workspaces = new Map()
   const byId = new Map()
-  const llm = new LocalLlm(home, vault)
+  const keyBroker = broker || createKeyBrokerClient()
+  const llm = new LocalLlm(home, vault, keyBroker)
   const appWorkspaces = new WorkspaceStore(home)
   // Smooth migration from the old single-root layout: ctf-plugin.json points at the last active root.
   try {
@@ -264,6 +266,7 @@ export function createHostContext({ home, vault }) {
     appWorkspaces,
     webServer,
     llm,
+    keyBroker,
     agentDefaultModel,
     mcp,
     sandbox,

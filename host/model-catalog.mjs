@@ -41,6 +41,20 @@ export async function discoverModels(llm, body, timeoutMs = 12000) {
   if (changed && (!key || body.confirmPreviousBaseURL !== provider.baseURL)) {
     throw new Error('地址已改变，请重新填写 API Key 并确认新地址')
   }
+  const useBroker = body.useBroker === true
+    || (!key && provider.brokerManaged === true && !llm.hasSessionKey?.(provider))
+  if (useBroker) {
+    if (typeof llm.discoverModelsViaBroker !== 'function') {
+      throw Object.assign(new Error('当前宿主不支持独立密钥托管列表查询'), { statusCode: 503 })
+    }
+    return llm.discoverModelsViaBroker({
+      provider: provider.id,
+      baseURL: address,
+      ...(key ? { apiKey: key } : {}),
+      confirmPreviousBaseURL: body.confirmPreviousBaseURL,
+      timeoutMs,
+    })
+  }
   const credential = key || llm.apiKey(provider)
   if (!credential) throw new Error('请先填写 API Key')
   base.pathname = base.pathname.replace(/\/+$/, '') + '/models'

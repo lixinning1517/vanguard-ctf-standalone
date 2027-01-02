@@ -1,6 +1,9 @@
 import { ensureConfig, loadConfig, saveConfig } from './config.mjs'
+import { createExactKeyScrubber, scrubObjectStrings } from './llm-scrubber.mjs'
 import { parseProviderBaseUrl } from './model-catalog.mjs'
 import { redactSensitiveText } from './redact.mjs'
+
+export { createExactKeyScrubber, scrubObjectStrings }
 
 function fail(message, extra = {}) {
   return Object.assign(new Error(message), extra)
@@ -20,102 +23,15 @@ function textOf(content) {
   return String(content ?? '')
 }
 
-export function createExactKeyScrubber(apiKey, replacement = '<redacted>') {
-  const raw = String(apiKey ?? '')
-  if (!raw) {
-    return {
-      scrub: value => String(value ?? ''),
-      push: chunk => String(chunk ?? ''),
-      flush: () => '',
-    }
-  }
-  const escaped = JSON.stringify(raw).slice(1, -1)
-  const patterns = escaped !== raw ? [escaped, raw] : [raw]
-
-  function drainComplete(input) {
-    let rest = String(input ?? '')
-    let emitted = ''
-    while (rest) {
-      let bestIndex = -1
-      let bestPattern = ''
-      for (const pat of patterns) {
-        const idx = rest.indexOf(pat)
-        if (idx !== -1 && (bestIndex === -1 || idx < bestIndex || (idx === bestIndex && pat.length > bestPattern.length))) {
-          bestIndex = idx
-          bestPattern = pat
-        }
-      }
-      if (bestIndex === -1) break
-      emitted += rest.slice(0, bestIndex) + replacement
-      rest = rest.slice(bestIndex + bestPattern.length)
-    }
-    return { emitted, rest }
-  }
-
-  function scrub(value) {
-    const { emitted, rest } = drainComplete(value)
-    return emitted + rest
-  }
-
-  function longestPrefixSuffix(text) {
-    let keep = 0
-    for (const pat of patterns) {
-      const maxLen = Math.min(text.length, pat.length - 1)
-      for (let len = maxLen; len > keep; len--) {
-        if (pat.startsWith(text.slice(text.length - len))) {
-          keep = len
-          break
-        }
-      }
-    }
-    return keep
-  }
-
-  let pending = ''
-  return {
-    scrub,
-    push(chunk) {
-      const str = String(chunk ?? '')
-      if (!str) return ''
-      const { emitted, rest } = drainComplete(pending + str)
-      const keep = longestPrefixSuffix(rest)
-      if (keep === 0) {
-        pending = ''
-        return emitted + rest
-      }
-      const safe = rest.slice(0, rest.length - keep)
-      pending = rest.slice(rest.length - keep)
-      return emitted + safe
-    },
-    flush() {
-      if (!pending) return ''
-      const tail = pending
-      pending = ''
-      return scrub(tail)
-    },
-  }
-}
-
-function scrubObjectStrings(value, scrubFn, depth = 0) {
-  if (depth > 8 || value === null || value === undefined) return value
-  if (typeof value === 'string') return scrubFn(value)
-  if (Array.isArray(value)) return value.map(item => scrubObjectStrings(item, scrubFn, depth + 1))
-  if (typeof value === 'object') {
-    const out = {}
-    for (const [key, item] of Object.entries(value)) {
-      out[scrubFn(key)] = scrubObjectStrings(item, scrubFn, depth + 1)
-    }
-    return out
-  }
-  return value
-}
-
 export class LocalLlm {
   #sessionKeys = new Map()
+  #brokerSnapshot = null
+  #brokerCheckedAt = 0
 
-  constructor(home, vault) {
+  constructor(home, vault, broker = null) {
     this.vault = vault
     this.home = home
+    this.broker = broker
     this.config = ensureConfig(home, vault).config
     this.defaultSelection = { ...this.config.default }
   }
@@ -128,6 +44,102 @@ export class LocalLlm {
       if (!current || String(current.baseURL ?? '').trim() !== entry.baseURL) {
         this.#sessionKeys.delete(id)
       }
+    }
+  }
+
+  async refreshBrokerStatus({ maxAgeMs = 0 } = {}) {
+    if (!this.broker || !this.broker.supported) {
+      this.#brokerSnapshot = {
+        supported: false,
+        available: false,
+        isolationVerified: false,
+        clientServerVerified: false,
+        reason: 'unsupported_platform',
+        detail: '独立密钥托管服务仅在受保护安装的 Windows 服务环境启用。',
+        serviceAccount: '',
+        httpsOnly: true,
+        quota: null,
+        usage: null,
+        providers: {},
+      }
+      this.#brokerCheckedAt = Date.now()
+      return this.#brokerSnapshot
+    }
+    if (maxAgeMs > 0 && this.#brokerSnapshot && (Date.now() - this.#brokerCheckedAt) < maxAgeMs) {
+      return this.#brokerSnapshot
+    }
+    try {
+      this.#brokerSnapshot = await this.broker.status()
+    } catch (error) {
+      this.#brokerSnapshot = {
+        supported: true,
+        available: false,
+        isolationVerified: false,
+        clientServerVerified: false,
+        reason: error?.code || 'broker_unavailable',
+        detail: error?.message || '托管凭据服务不可用。',
+        serviceAccount: '',
+        httpsOnly: true,
+        quota: null,
+        usage: null,
+        providers: {},
+      }
+    }
+    this.#brokerCheckedAt = Date.now()
+    return this.#brokerSnapshot
+  }
+
+  brokerSummary() {
+    return this.#brokerSnapshot || {
+      supported: Boolean(this.broker?.supported),
+      available: false,
+      isolationVerified: false,
+      clientServerVerified: false,
+      reason: this.broker?.supported ? 'unchecked' : 'unsupported_platform',
+      detail: '',
+      serviceAccount: '',
+      httpsOnly: true,
+      quota: null,
+      usage: null,
+      providers: {},
+    }
+  }
+
+  brokerProviderRecord(provider) {
+    if (!provider || typeof provider.id !== 'string') return null
+    const map = this.brokerSummary().providers
+    return (map && typeof map === 'object' ? map[provider.id] : null) || null
+  }
+
+  brokerIssue(provider) {
+    if (!provider || provider.brokerManaged !== true) return ''
+    const snap = this.brokerSummary()
+    if (!snap.available || !snap.isolationVerified) {
+      return snap.reason || 'broker_unavailable'
+    }
+    const rec = this.brokerProviderRecord(provider)
+    if (!rec || !rec.configured) return 'broker_key_missing'
+    const currentUrl = String(provider.baseURL ?? '').trim()
+    const boundUrl = String(rec.boundBaseURL ?? '').trim()
+    if (!currentUrl || currentUrl !== boundUrl) return 'broker_url_mismatch'
+    return ''
+  }
+
+  hasBrokerKey(provider) {
+    return Boolean(provider && provider.brokerManaged === true && this.brokerIssue(provider) === '')
+  }
+
+  async discoverModelsViaBroker({ provider, baseURL, apiKey, confirmPreviousBaseURL, timeoutMs = 12000 }) {
+    if (!this.broker || !this.broker.supported) {
+      throw fail('托管凭据服务当前不可用，已安全拒绝模型列表请求（不会退回明文或取回密钥）', {
+        code: 'broker_unavailable',
+        statusCode: 503,
+      })
+    }
+    try {
+      return await this.broker.discoverModels({ provider, baseURL, apiKey, confirmPreviousBaseURL, timeoutMs })
+    } finally {
+      this.refreshBrokerStatus().catch(() => {})
     }
   }
 
@@ -221,15 +233,27 @@ export class LocalLlm {
 
   keySource(provider) {
     if (this.hasSessionKey(provider)) return 'session'
+    if (provider?.brokerManaged === true) return 'broker'
     if (String(provider?.apiKey || '').trim()) return 'saved'
     if (String(provider?.apiKeyEnv ? process.env[provider.apiKeyEnv] || '' : '').trim()) return 'environment'
     return 'none'
   }
 
+  hasConfiguredKey(provider) {
+    if (this.hasSessionKey(provider)) return true
+    if (provider?.brokerManaged === true) {
+      // Fail-closed: never fall back to saved/environment keys when a provider is bound to the Key Broker.
+      return this.hasBrokerKey(provider)
+    }
+    return Boolean(this.apiKey(provider))
+  }
+
   apiKey(provider) {
+    if (this.hasSessionKey(provider)) return this.#boundSessionKey(provider)
+    // A broker-managed provider never exposes or falls back to local process keys.
+    if (provider?.brokerManaged === true) return ''
     return String(
-      this.#boundSessionKey(provider)
-      || provider?.apiKey
+      provider?.apiKey
       || (provider?.apiKeyEnv ? process.env[provider.apiKeyEnv] : '')
       || '',
     ).trim()
@@ -247,11 +271,8 @@ export class LocalLlm {
     const effective = await this.resolveCallConfig(selection)
     const provider = this.provider(effective.provider)
     if (!provider) throw fail(`未知供应商：${effective.provider}`, { code: 'UNKNOWN_PROVIDER' })
-    const apiKey = this.apiKey(provider)
-    if (!apiKey) throw fail(`未配置供应商 ${provider.name} 的 API Key（环境变量 ${provider.apiKeyEnv || '未指定'} 或 providers.json）`, { code: 'NO_API_KEY' })
     if (!provider.baseURL) throw fail(`供应商 ${provider.name} 缺少 baseURL`, { code: 'NO_BASE_URL' })
-    const endpoint = parseProviderBaseUrl(provider.baseURL)
-    endpoint.pathname = joinUrl(endpoint.pathname, '/chat/completions')
+
     const wire = []
     if (typeof options.system === 'string' && options.system.trim()) {
       wire.push({ role: 'system', content: options.system })
@@ -275,6 +296,7 @@ export class LocalLlm {
         wire.push({ role, content: textOf(m.content) })
       }
     }
+
     const body = {
       model: effective.model,
       messages: wire,
@@ -284,7 +306,43 @@ export class LocalLlm {
     if (options.maxTokens) body.max_tokens = options.maxTokens
     const effort = options.reasoningEffort || effective.reasoningEffort
     if (effort) body.reasoning_effort = effort
+
+    // Fail-closed Broker proxy path: never retrieve the hosted key into the host process
+    // and never silently downgrade to environment/disk keys if the Broker is down or mismatched.
+    if (!this.hasSessionKey(provider) && provider.brokerManaged === true) {
+      if (!this.broker || !this.broker.supported) {
+        throw fail(
+          `供应商 ${provider.name} 使用独立密钥托管服务，但当前托管服务不可用，已安全拒绝调用（不会退回明文）`,
+          { code: 'broker_unavailable', statusCode: 503 },
+        )
+      }
+      const brokerBody = { ...body }
+      if (options.extraBody && typeof options.extraBody === 'object') {
+        for (const key of ['temperature', 'top_p', 'stop', 'tool_choice']) {
+          if (options.extraBody[key] !== undefined) brokerBody[key] = options.extraBody[key]
+        }
+      }
+      try {
+        for await (const chunk of this.broker.streamChat({
+          provider: provider.id,
+          baseURL: provider.baseURL,
+          body: brokerBody,
+          signal: options.signal,
+        })) {
+          yield chunk
+        }
+      } finally {
+        this.refreshBrokerStatus().catch(() => {})
+      }
+      return
+    }
+
     if (options.extraBody && typeof options.extraBody === 'object') Object.assign(body, options.extraBody)
+
+    const apiKey = this.apiKey(provider)
+    if (!apiKey) throw fail(`未配置供应商 ${provider.name} 的 API Key（环境变量 ${provider.apiKeyEnv || '未指定'} 或 providers.json）`, { code: 'NO_API_KEY' })
+    const endpoint = parseProviderBaseUrl(provider.baseURL)
+    endpoint.pathname = joinUrl(endpoint.pathname, '/chat/completions')
 
     const keyScrubber = createExactKeyScrubber(apiKey)
     const scrubSecret = value => redactSensitiveText(keyScrubber.scrub(value))

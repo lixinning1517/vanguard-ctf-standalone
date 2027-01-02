@@ -36,6 +36,7 @@ const DEFAULT_PROVIDERS = [
     baseURL: 'https://api.deepseek.com/v1',
     apiKeyEnv: 'DEEPSEEK_API_KEY',
     apiKey: '',
+    brokerManaged: false,
     models: [
       { id: 'deepseek-chat', name: 'DeepSeek Chat' },
       { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
@@ -47,6 +48,7 @@ const DEFAULT_PROVIDERS = [
     baseURL: 'https://open.bigmodel.cn/api/paas/v4',
     apiKeyEnv: 'ZHIPU_API_KEY',
     apiKey: '',
+    brokerManaged: false,
     models: [
       { id: 'glm-4.6', name: 'GLM-4.6' },
       { id: 'glm-4.5-air', name: 'GLM-4.5 Air' },
@@ -58,6 +60,7 @@ const DEFAULT_PROVIDERS = [
     baseURL: '',
     apiKeyEnv: '',
     apiKey: '',
+    brokerManaged: false,
     models: [],
   },
 ]
@@ -73,6 +76,7 @@ function normalizeProvider(raw, fallback) {
     baseURL: String(raw?.baseURL ?? fallback.baseURL ?? '').trim(),
     apiKeyEnv: String(raw?.apiKeyEnv ?? fallback.apiKeyEnv ?? '').trim(),
     apiKey: String(raw?.apiKey ?? '').trim(),
+    brokerManaged: raw?.brokerManaged === true,
     models: models.length ? models : fallback.models,
   }
 }

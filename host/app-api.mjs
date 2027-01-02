@@ -313,7 +313,7 @@ export function createAppApi({ context, home, json, readBody }) {
       activeWorkspace: ws,
       state: { ...state, challenges },
       usage: usageForWorkspace(ws.id, samples),
-      model: { selection, configured: Boolean(provider && llm.apiKey(provider)) },
+      model: { selection, configured: Boolean(provider && llm.hasConfiguredKey(provider)) },
       serverTime: nowIso(),
     }
   }
@@ -577,6 +577,7 @@ export function createAppApi({ context, home, json, readBody }) {
     }
     if (method === 'GET' && p === '/host/overview') {
       try {
+        await context.llm.refreshBrokerStatus?.({ maxAgeMs: 1500 })
         json(res, 200, buildOverview())
       } catch (error) {
         json(res, 500, { ok: false, error: error?.message || String(error) })
