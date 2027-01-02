@@ -923,7 +923,7 @@ internal static class ClientBridgeRunner
             }
             return 0;
         }
-        catch (TimeoutException)
+        catch (System.TimeoutException)
         {
             WriteError(ser, reqId, "连接托管凭据服务超时，请确认 CustCtfKeyBroker 服务正在运行", "broker_unavailable", 503);
             return 0;
