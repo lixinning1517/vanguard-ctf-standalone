@@ -148,6 +148,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if ((Get-Service CustCtfKeyBroker -ErrorAction SilentlyContinue) -or (Test-Path 'C:\Program Files\CUSTCTF') -or (Test-Path 'C:\ProgramData\CUSTCTF')) {
+            throw 'Broker acceptance tests require a clean disposable runner'
+          }
           $cert = $null
           $pfxFile = Join-Path $env:RUNNER_TEMP ('cust-loopback-' + [Guid]::NewGuid().ToString('N') + '.pfx')
           $pfxPass = [Guid]::NewGuid().ToString('N')
@@ -159,6 +162,8 @@ jobs:
             # 1. Install into protected Program Files with independent NT SERVICE\CustCtfKeyBroker
             $installProc = Start-Process -FilePath $setup -ArgumentList @('/S', '/INSTALLBROKER', '/NOSHORTCUT') -Wait -PassThru
             if ($installProc.ExitCode -ne 0) {
+              Get-Content -LiteralPath (Join-Path $env:TEMP 'cust-ctf-installer-error.txt') -ErrorAction SilentlyContinue | Select-Object -First 12
+              Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='CustCtfKeyBroker'} -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Message }
               throw "Elevated /INSTALLBROKER failed with exit code $($installProc.ExitCode)"
             }
 
@@ -169,7 +174,7 @@ jobs:
               throw "Unexpected service StartName: $($wmiSvc.StartName)"
             }
             if (!(Test-Path -LiteralPath (Join-Path $storeDir 'master.key.dpapi'))) {
-              Start-Sleep -Seconds 1
+              throw 'Protected key was not created'
             }
             if (Test-Path -LiteralPath (Join-Path $storeDir 'master.key')) {
               throw 'Unsealed plaintext master.key must never exist'
@@ -185,7 +190,7 @@ jobs:
             }
 
             # 2. Create temporary self-signed 127.0.0.1 TLS certificate for synthetic local HTTPS provider test
-            $cert = New-SelfSignedCertificate -DnsName 'localhost' `
+            $cert = New-SelfSignedCertificate -Subject 'CN=localhost' `
               -TextExtension @('2.5.29.17={text}DNS=localhost&IPAddress=127.0.0.1') `
               -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddHours(2)
             $secPass = ConvertTo-SecureString -String $pfxPass -Force -AsPlainText
@@ -204,11 +209,14 @@ jobs:
             }
 
             # 3. Verify clean uninstallation of service, protected binaries, and broker credential store
+            $sentinel = Join-Path $protectedTarget 'resources\user-keep.txt'
+            Set-Content -LiteralPath $sentinel -Value 'preserve'
             $uninstaller = Join-Path $protectedTarget 'Uninstall-CUSTCTF.exe'
             if (!(Test-Path -LiteralPath $uninstaller)) {
               throw "Uninstaller missing at $uninstaller"
             }
             $unProc = Start-Process -FilePath $uninstaller -ArgumentList @('/S', '/UNINSTALL', '/PURGEBROKERDATA') -Wait -PassThru
+            if ((Get-Content -LiteralPath $sentinel) -ne 'preserve') { throw 'Lost non-product file on uninstall' }
             if ($unProc.ExitCode -ne 0) {
               throw "Silent uninstaller exited with $($unProc.ExitCode)"
             }
@@ -239,6 +247,15 @@ jobs:
             Remove-Item -LiteralPath $protectedTarget -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath 'C:\ProgramData\CUSTCTF' -Recurse -Force -ErrorAction SilentlyContinue
           }
+
+      - name: Verify installer checksum
+        shell: pwsh
+        run: |
+          $file = 'dist\CUST-CTF-Setup-0.5.5.exe'
+          $expected = (Get-Content -Raw "$file.sha256").Trim().Split(' ')[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+          if ($actual -ne $expected) { throw 'Installer SHA-256 mismatch' }
+          Write-Host "Verified SHA256 $actual"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

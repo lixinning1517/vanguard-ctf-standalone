@@ -521,10 +521,9 @@ internal static class SecurityChecks
         }
     }
 
-    public static void GrantServiceQueryLimitedInfoOnCurrentProcess()
+    public static void GrantQueryLimitedInfoOnCurrentProcess(SecurityIdentifier serviceSid)
     {
-        SecurityIdentifier serviceSid = TryResolveServiceSid();
-        if (serviceSid == null) return;
+        if (serviceSid == null) throw new InvalidOperationException("Service identity unavailable");
         IntPtr hSelf = BrokerNative.GetCurrentProcess();
         uint needed = 0;
         BrokerNative.GetKernelObjectSecurity(hSelf, BrokerNative.DACL_SECURITY_INFORMATION, null, 0, out needed);
@@ -534,7 +533,7 @@ internal static class SecurityChecks
         {
             return;
         }
-        var rsd = new RawSecurityDescriptor(buf, 0);
+        var rsd = new CommonSecurityDescriptor(false, false, buf, 0);
         DiscretionaryAcl dacl = rsd.DiscretionaryAcl;
         if (dacl == null) return;
         dacl.AddAccess(AccessControlType.Allow, serviceSid, (int)BrokerNative.PROCESS_QUERY_LIMITED_INFORMATION, InheritanceFlags.None, PropagationFlags.None);
@@ -821,8 +820,8 @@ internal static class ClientBridgeRunner
 {
     public static int Run()
     {
-        Console.InputEncoding = new UTF8Encoding(false);
-        Console.OutputEncoding = new UTF8Encoding(false);
+        Console.SetIn(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)));
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
         var ser = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
         string firstLine = Console.In.ReadLine();
         if (string.IsNullOrEmpty(firstLine)) return 1;
@@ -861,14 +860,14 @@ internal static class ClientBridgeRunner
             SecurityChecks.VerifyParentDesktopClient(installDir);
 
             // Allow Session-0 NT SERVICE\CustCtfKeyBroker to inspect our image path via PROCESS_QUERY_LIMITED_INFORMATION
-            SecurityChecks.GrantServiceQueryLimitedInfoOnCurrentProcess();
+            SecurityChecks.GrantQueryLimitedInfoOnCurrentProcess(SecurityChecks.TryResolveServiceSid());
 
             using (var pipe = new NamedPipeClientStream(
                 ".",
                 SecurityChecks.PipeName,
-                PipeDirection.InOut,
+                PipeAccessRights.ReadData | PipeAccessRights.WriteData | PipeAccessRights.Synchronize,
                 PipeOptions.Asynchronous,
-                TokenImpersonationLevel.Identification))
+                TokenImpersonationLevel.Identification, HandleInheritability.None))
             {
                 pipe.Connect(2800);
 
@@ -2546,6 +2545,7 @@ internal sealed class BrokerWindowsService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
+        SecurityChecks.GrantQueryLimitedInfoOnCurrentProcess(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null));
         string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         string storeDir = Path.Combine(programData, "CUSTCTF", "KeyBroker");
         engine = new BrokerServiceEngine(storeDir);

@@ -159,7 +159,8 @@ static class InstallerProgram
     {
         try
         {
-            bool hasService = ServiceExists(ServiceName);
+            ValidateInstallation(targetDir);
+            bool hasService = IsProtectedTarget(targetDir) && ServiceExists(ServiceName);
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             bool inProtectedDir = !string.IsNullOrEmpty(targetDir)
                 && !string.IsNullOrEmpty(programFiles)
@@ -188,7 +189,7 @@ static class InstallerProgram
                 if ((hasService || inProtectedDir) && !IsAdministrator())
                 {
                     string self = Assembly.GetExecutingAssembly().Location;
-                    var argsList = new StringBuilder("/UNINSTALL \"/DIR=" + targetDir + "\"");
+                    var argsList = new StringBuilder("/S /UNINSTALL \"/DIR=" + targetDir + "\"");
                     if (purgeBrokerData) argsList.Append(" /PURGEBROKERDATA");
                     var psi = new ProcessStartInfo(self, argsList.ToString())
                     {
@@ -233,61 +234,95 @@ static class InstallerProgram
         EnsureNotRunning(Path.Combine(targetDir, ExeName));
         EnsureNotRunning(Path.Combine(targetDir, LegacyExeName));
 
-        if (ServiceExists(ServiceName))
+        ValidateInstallation(targetDir);
+        if (IsProtectedTarget(targetDir))
         {
-            StopAndDeleteBrokerService();
-        }
-
-        if (purgeBrokerData)
-        {
-            string programDataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CUSTCTF");
-            string storeDir = Path.Combine(programDataRoot, "KeyBroker");
-            try
+            CheckServiceOwner(targetDir);
+            if (ServiceExists(ServiceName)) StopAndDeleteBrokerService();
+            if (purgeBrokerData)
             {
-                if (Directory.Exists(storeDir)) Directory.Delete(storeDir, true);
-                if (Directory.Exists(programDataRoot) && Directory.GetFileSystemEntries(programDataRoot).Length == 0)
+                string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), FolderName);
+                string store = Path.Combine(root, "KeyBroker");
+                RejectLinks(root);
+                if (Directory.Exists(store))
                 {
-                    Directory.Delete(programDataRoot, false);
+                    foreach (string item in new string[] { "broker-config.json", "master.key.dpapi", "credentials.v1.json", "quota.v1.json", "audit.jsonl" })
+                        File.Delete(Path.Combine(store, item));
+                    RemoveEmpty(store);
+                    RemoveEmpty(root);
                 }
             }
-            catch { }
         }
 
-        try
+        // Treat only entries from the embedded payload as installed files, never enumerate
+        // an installation directory for deletion. Extra files belong to the user.
+        using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
         {
-            string desktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "CUST CTF.lnk");
-            string menuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "CUST CTF.lnk");
-            if (File.Exists(desktopLink)) File.Delete(desktopLink);
-            if (File.Exists(menuLink)) File.Delete(menuLink);
+            string root = Path.GetFullPath(targetDir).TrimEnd('\\') + "\\";
+            var dirs = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ZipArchiveEntry entry in zip.Entries)
+            {
+                string file = Path.GetFullPath(Path.Combine(root, entry.FullName));
+                if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase) || entry.Name.Length == 0) continue;
+                File.Delete(file);
+                string dir = Path.GetDirectoryName(file);
+                while (dir != null && dir.Length >= root.Length && dirs.Add(dir))
+                    dir = Path.GetDirectoryName(dir);
+            }
+            var sorted = new System.Collections.Generic.List<string>(dirs);
+            sorted.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+            foreach (string d in sorted) RemoveEmpty(d);
         }
-        catch { }
+        string uninstaller = Path.Combine(targetDir, UninstallerExeName);
+        if (!string.Equals(uninstaller, Assembly.GetExecutingAssembly().Location, StringComparison.OrdinalIgnoreCase))
+            File.Delete(uninstaller);
+        RemoveEmpty(targetDir);
+    }
 
-        if (Directory.Exists(targetDir))
+    static void RemoveEmpty(string dir)
+    {
+        if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0)
+            Directory.Delete(dir, false);
+    }
+
+    static bool IsProtectedTarget(string target)
+    {
+        return string.Equals(Path.GetFullPath(target).TrimEnd('\\'),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), FolderName),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void RejectLinks(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("拒绝在重解析点执行安装或清理。");
+        foreach (string path in Directory.GetFileSystemEntries(dir))
         {
-            string self = "";
-            try { self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location); } catch { }
-            foreach (string sub in new string[] { "resources", "locales", "swiftshader" })
-            {
-                string subPath = Path.Combine(targetDir, sub);
-                try { if (Directory.Exists(subPath)) Directory.Delete(subPath, true); } catch { }
-            }
-            foreach (string file in Directory.GetFiles(targetDir))
-            {
-                if (!string.IsNullOrEmpty(self) && string.Equals(Path.GetFullPath(file), self, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                try { File.Delete(file); } catch { }
-            }
-            try
-            {
-                if (Directory.GetFileSystemEntries(targetDir).Length == 0)
-                {
-                    Directory.Delete(targetDir, false);
-                }
-            }
-            catch { }
+            FileAttributes attr = File.GetAttributes(path);
+            if ((attr & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("检测到链接，已停止文件操作。");
+            if ((attr & FileAttributes.Directory) != 0) RejectLinks(path);
         }
+    }
+
+    static void ValidateInstallation(string dir)
+    {
+        if (!File.Exists(Path.Combine(dir, ExeName)) || !File.Exists(Path.Combine(dir, UninstallerExeName))
+            || !File.Exists(Path.Combine(dir, "resources", "app", "host", "server.mjs")))
+            throw new IOException("目录不是本应用的安装目录，已停止卸载。");
+        RejectLinks(dir);
+    }
+
+    static void CheckServiceOwner(string target)
+    {
+        if (!ServiceExists(ServiceName)) return;
+        string key = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + ServiceName;
+        string expected = "\"" + Path.Combine(target, BrokerExeName) + "\" --service";
+        string actual = Convert.ToString(Microsoft.Win32.Registry.GetValue(key, "ImagePath", ""));
+        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("已注册的服务属于其他安装，已停止操作。");
     }
 
     /// <summary>
@@ -323,24 +358,10 @@ static class InstallerProgram
 
     static void AssertProtectedTargetEligible(string targetDir)
     {
-        string full = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        string[] forbiddenRoots = new string[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Path.GetTempPath(),
-        };
-        for (int i = 0; i < forbiddenRoots.Length; i++)
-        {
-            string root = forbiddenRoots[i];
-            if (string.IsNullOrEmpty(root)) continue;
-            string norm = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (full.StartsWith(norm, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new Exception("启用独立低权限密钥托管服务时，安装目录不能位于当前用户目录或临时目录下（例如 AppData / Temp）。\n请选择受管理员保护的系统路径（默认 C:\\Program Files\\CUSTCTF）。");
-            }
-        }
+        if (!IsProtectedTarget(targetDir)) throw new IOException("托管版必须使用默认的 Program Files 安装目录。");
+        CheckServiceOwner(targetDir);
+        if (Directory.Exists(targetDir) && Directory.GetFileSystemEntries(targetDir).Length != 0)
+            ValidateInstallation(targetDir);
     }
 
     static void EnsureNotRunning(string exePath)
@@ -378,6 +399,9 @@ static class InstallerProgram
                 AssertProtectedTargetEligible(targetDir);
             }
 
+            if (!installBroker && IsProtectedTarget(targetDir) && ServiceExists(ServiceName))
+                throw new IOException("已启用独立托管，请选择托管版升级。");
+            RejectLinks(targetDir);
             EnsureNotRunning(Path.Combine(targetDir, ExeName));
             EnsureNotRunning(Path.Combine(targetDir, LegacyExeName));
 
@@ -432,7 +456,7 @@ static class InstallerProgram
                     }
                 }
             }
-            catch { }
+            catch (IOException ex) { throw new IOException("无法写入卸载程序。", ex); }
 
             try { Directory.Delete(staging, true); } catch { }
 
@@ -487,12 +511,12 @@ static class InstallerProgram
         string binArg = "\"" + brokerExe + "\" --service";
         if (!ServiceExists(ServiceName))
         {
-            RunSc("create " + ServiceName + " binPath= \"" + brokerExe.Replace("\"", "\\\"") + " --service\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
+            RunSc("create " + ServiceName + " binPath= \"" + binArg.Replace("\"", "\\\"") + "\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
         }
         else
         {
             StopServiceIfRunning(ServiceName);
-            RunSc("config " + ServiceName + " binPath= \"" + brokerExe.Replace("\"", "\\\"") + " --service\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
+            RunSc("config " + ServiceName + " binPath= \"" + binArg.Replace("\"", "\\\"") + "\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
         }
         // Enable unrestricted per-service SID (S-1-5-80-...) BEFORE resolving NT SERVICE\CustCtfKeyBroker and applying store ACLs.
         RunSc("sidtype " + ServiceName + " unrestricted", true);
@@ -506,7 +530,24 @@ static class InstallerProgram
         // 3. Create & lock %ProgramData%\CUSTCTF\KeyBroker (exclusive to SYSTEM, Administrators, and NT SERVICE\CustCtfKeyBroker).
         string programDataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CUSTCTF");
         string storeDir = Path.Combine(programDataRoot, "KeyBroker");
-        Directory.CreateDirectory(programDataRoot);
+        if (Directory.Exists(programDataRoot))
+        {
+            var owner = Directory.GetAccessControl(programDataRoot).GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null || !(owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || owner.IsWellKnown(WellKnownSidType.LocalSystemSid)))
+                throw new IOException("凭据根目录所有者不可信。");
+            RejectLinks(programDataRoot);
+        }
+        else
+        {
+            var rootSecurity = new DirectorySecurity();
+            rootSecurity.SetAccessRuleProtection(true, false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            rootSecurity.SetOwner(admins);
+            foreach (SecurityIdentifier sid in new SecurityIdentifier[] { admins, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+                rootSecurity.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            rootSecurity.AddAccessRule(new FileSystemAccessRule(serviceSid, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+            Directory.CreateDirectory(programDataRoot, rootSecurity);
+        }
         Directory.CreateDirectory(storeDir);
         HardenBrokerStoreAcl(storeDir, serviceSid);
 
@@ -619,7 +660,7 @@ static class InstallerProgram
 
     static void RunSc(string arguments, bool throwOnError)
     {
-        var psi = new ProcessStartInfo("sc.exe", arguments)
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -1319,7 +1360,9 @@ sealed class InstallForm : Form
         }
 
         bool wantBroker = brokerCheck.Checked;
-        string target = InstallerProgram.ResolveInstallDir(requested);
+        string target = wantBroker
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), InstallerProgram.FolderName)
+            : InstallerProgram.ResolveInstallDir(requested);
         pathBox.Text = target;
 
         if (wantBroker && !InstallerProgram.IsAdministrator())
