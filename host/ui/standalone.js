@@ -468,7 +468,7 @@
   }
 
   // ------------------------------------------------------------------ settings
-  function SettingsModal({ onClose }) {
+  function SettingsModal({ onClose, refresh }) {
     const [data, setData] = useState(null)
     const [err, setErr] = useState('')
     const [message, setMessage] = useState('')
@@ -477,14 +477,14 @@
     const [providerId, setProviderId] = useState('')
     const [modelId, setModelId] = useState('')
     const [keys, setKeys] = useState({})
-    const [sessionOnly, setSessionOnly] = useState(true)
+    const [sessionOnly, setSessionOnly] = useState(false)
 
     useEffect(() => {
       hostCall('/host/settings').then(result => {
         setData(result.model)
         setProviderId(result.model.default.provider)
         setModelId(result.model.default.model)
-        if (result.model.localAuthorized) setSessionOnly(true)
+        setSessionOnly(Boolean(result.model.localAuthorized))
       }).catch(error => setErr(error.message))
     }, [])
 
@@ -499,7 +499,24 @@
     }
     const provider = data.providers.find(item => item.id === providerId) || data.providers[0] || { models: [] }
     const models = provider.models || []
-    const effectiveSessionOnly = Boolean(data.localAuthorized || sessionOnly)
+    const localAuthorized = Boolean(data.localAuthorized)
+    const effectiveSessionOnly = localAuthorized || sessionOnly
+    const hasSavedOnDisk = Boolean(data.savedCredentialsPresent || data.providers.some(item => item.hasSavedKey || item.keySource === 'saved'))
+
+    function sourceLabel(item) {
+      if (item.hasSessionKey && item.hasSavedKey) return '（仅本次使用 · 内存生效；磁盘仍存旧 Key）'
+      if (item.hasSessionKey || item.keySource === 'session') return '（仅本次使用 · 内存生效）'
+      if (item.hasSavedKey || item.keySource === 'saved') return '（已保存 Key）'
+      if (item.keySource === 'environment') return '（环境变量提供）'
+      return '（未配置）'
+    }
+
+    function inputPlaceholder(item) {
+      if (item.hasSessionKey || item.keySource === 'session') return '本次运行已在内存生效，留空保持不变'
+      if (item.hasSavedKey || item.keySource === 'saved') return '已保存到本机，留空保持不变'
+      if (item.keySource === 'environment') return '已由环境变量提供，留空保持不变'
+      return effectiveSessionOnly ? '输入临时 API Key（仅存内存，不写磁盘）' : '输入 API Key（将保存到本机）'
+    }
 
     async function saveModel() {
       setSaving(true); setErr(''); setMessage('')
@@ -509,8 +526,14 @@
         ))
         const result = await hostCall('/host/settings/model', { providers, default: { provider: providerId, model: modelId } })
         setData(result.model)
+        if (result.model.localAuthorized) setSessionOnly(true)
         setKeys({})
-        setMessage(providers.length && effectiveSessionOnly ? '模型配置已保存（临时 Key 仅本次内存生效，重启失效）' : '模型配置已保存')
+        if (refresh) await refresh()
+        setMessage(providers.length
+          ? (effectiveSessionOnly
+              ? '模型配置已保存（新填 Key 仅本次内存生效，未写入磁盘，重启失效）'
+              : '模型配置已保存（密钥已写入本机配置，清除前无法授权本机执行）')
+          : '模型配置已保存')
       } catch (error) {
         setErr(error.message)
       } finally {
@@ -523,7 +546,9 @@
         const patch = kind === 'session' ? { id, clearSessionKey: true } : { id, clearKey: true }
         const result = await hostCall('/host/settings/model', { providers: [patch] })
         setData(result.model)
-        setMessage(kind === 'session' ? '已清除本次临时 Key' : '已清除磁盘保存的 Key')
+        setKeys(prev => ({ ...prev, [id]: '' }))
+        if (refresh) await refresh()
+        setMessage(kind === 'session' ? '已从内存清除本次临时 Key' : '已清除本机保存的 Key')
       } catch (error) {
         setErr(error.message)
       } finally {
@@ -545,10 +570,35 @@
       h('div', { className: 'modal', style: { width: '700px' } },
         h('h3', null, '设置'),
         h('div', { className: 'msg-role', style: { marginBottom: '8px' } }, '模型配置'),
-        h('div', { className: 'row', style: { marginBottom: '10px', alignItems: 'center', gap: '8px' } },
-          h('span', { style: { fontSize: '12px', opacity: 0.85 } }, '密钥生效方式：'),
-          h('button', { type: 'button', className: 'btn' + (effectiveSessionOnly ? ' btn-primary' : ''), disabled: saving, onClick: () => setSessionOnly(true) }, '仅本次使用（内存）'),
-          h('button', { type: 'button', className: 'btn' + (!effectiveSessionOnly ? ' btn-primary' : ''), disabled: saving || Boolean(data.localAuthorized), onClick: () => setSessionOnly(false) }, '保存到本机'),
+        hasSavedOnDisk ? h('div', { className: 'errline', style: { marginBottom: '10px' } },
+          '检测到本机已保存密钥，当前无法授权本机执行。如需使用本机执行，请点击对应项「清除已保存 Key」，再改用「仅本次使用」。',
+        ) : null,
+        h('div', { className: 'field', style: { marginBottom: '10px' } },
+          h('div', { className: 'row', style: { alignItems: 'center', gap: '8px' } },
+            h('span', { style: { fontSize: '12px' } }, '新填密钥去向：'),
+            h('button', {
+              type: 'button',
+              className: 'btn' + (effectiveSessionOnly ? ' btn-primary' : ''),
+              'aria-pressed': effectiveSessionOnly,
+              disabled: saving,
+              onClick: () => setSessionOnly(true),
+            }, '仅本次使用'),
+            h('button', {
+              type: 'button',
+              className: 'btn' + (!effectiveSessionOnly ? ' btn-primary' : ''),
+              'aria-pressed': !effectiveSessionOnly,
+              disabled: saving || localAuthorized,
+              title: localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : '',
+              onClick: () => setSessionOnly(false),
+            }, '保存到本机'),
+          ),
+          h('div', { className: 'hint', style: { marginTop: '6px', fontSize: '12px' } },
+            localAuthorized
+              ? '已授权本机执行：禁止将密钥写入磁盘，新填密钥仅保存在主进程内存（绑定供应商与地址，重启失效）。'
+              : effectiveSessionOnly
+                ? '仅本次使用：新填密钥只保存在主进程内存，不写入磁盘，重启失效，保存后可授权本机执行。'
+                : '保存到本机：新填密钥将写入本地配置；注意磁盘存有密钥时无法授权本机执行，解题可切换为「仅本次使用」。',
+          ),
         ),
         h('div', { className: 'row' },
           h('label', { className: 'field' }, h('span', null, '默认供应商'),
@@ -561,7 +611,7 @@
                 setModelId(nextProvider?.models?.[0]?.id || '')
               },
             },
-              ...data.providers.map(item => h('option', { key: item.id, value: item.id }, item.name + (item.hasKey ? ' ✓' : '（未配置 Key）'))),
+              ...data.providers.map(item => h('option', { key: item.id, value: item.id }, item.name + ' ' + sourceLabel(item))),
             ),
           ),
           h('label', { className: 'field' }, h('span', null, '默认模型'),
@@ -570,22 +620,26 @@
             ),
           ),
         ),
-        ...data.providers.map(item => h('div', { key: item.id, className: 'field' },
-          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
-            h('span', null, item.name + ' API Key' + (item.hasSessionKey ? '（仅本次使用 · 内存生效）' : item.hasSavedKey ? '（已保存 Key）' : item.keySource === 'environment' ? '（环境变量提供）' : '（未配置）')),
-            h('span', { style: { display: 'inline-flex', gap: '6px' } },
-              item.hasSessionKey ? h('button', { type: 'button', className: 'btn', disabled: saving, onClick: () => clearProviderKey(item.id, 'session') }, '清除本次 Key') : null,
-              item.hasSavedKey ? h('button', { type: 'button', className: 'btn', disabled: saving, onClick: () => clearProviderKey(item.id, 'saved') }, '清除已保存 Key') : null,
+        ...data.providers.map(item => {
+          const hasSession = Boolean(item.hasSessionKey || item.keySource === 'session')
+          const hasSaved = Boolean(item.hasSavedKey || item.keySource === 'saved')
+          return h('div', { key: item.id, className: 'field' },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+              h('span', null, item.name + ' API Key' + sourceLabel(item)),
+              h('span', { style: { display: 'inline-flex', gap: '6px' } },
+                hasSession ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'session') }, '清除本次 Key') : null,
+                hasSaved ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'saved') }, '清除已保存 Key') : null,
+              ),
             ),
-          ),
-          h('input', {
-            type: 'password',
-            value: keys[item.id] || '',
-            onChange: e => setKeys(prev => ({ ...prev, [item.id]: e.target.value })),
-            placeholder: item.hasKey ? '已配置，留空保持不变' : (effectiveSessionOnly ? '输入仅本次使用的临时 API Key' : '输入 API Key'),
-            autoComplete: 'new-password',
-          }),
-        )),
+            h('input', {
+              type: 'password',
+              value: keys[item.id] || '',
+              onChange: e => setKeys(prev => ({ ...prev, [item.id]: e.target.value })),
+              placeholder: inputPlaceholder(item),
+              autoComplete: 'new-password',
+            }),
+          )
+        }),
         h('div', { className: 'modal-actions', style: { marginTop: '4px', justifyContent: 'flex-start' } },
           h('button', { className: 'btn btn-primary', disabled: saving || testing, onClick: saveModel }, saving ? '保存中…' : '保存模型配置'),
           h('button', { className: 'btn', disabled: saving || testing, onClick: testModel }, testing ? '测试中…' : '测试连接'),
@@ -713,11 +767,11 @@
           sandbox?.mode === 'blocked' ? h('strong', { className: 'errline' }, '指定沙盒不可用，任务已阻止') : null,
           sandbox?.mode === 'local' ? h('strong', { className: 'errline' },
             '本地执行 · 非沙盒 · 可访问用户文件',
-            sandbox.localAuthorized ? '（已授权）' : h('button', { className: 'btn', onClick: () => {
+            sandbox.localAuthorized ? (sandbox.savedCredentialsPresent ? '（检测到本机已保存 Key，执行已拦截）' : '（已授权）') : (sandbox.savedCredentialsPresent ? '（本机存在已保存 Key，清除后可授权） ' : ''), !sandbox.localAuthorized ? h('button', { className: 'btn', onClick: () => {
               if (window.confirm('仅限可信题目。允许本次运行中所有工作空间的命令和附件工具访问网络、读写当前用户文件？重启后授权失效。')) {
                 void act(() => hostCall('/app/sandbox/authorize-local', { acceptHostFileAccess: true }))
               }
-            } }, '确认风险并允许本地执行')) : null,
+            } }, '确认风险并允许本地执行') : null) : null,
           h('div', { className: 'stat' }, h('b', null, solvedCount), ' / ', challenges.length, ' 已解出'),
           snap.ctfImport && snap.ctfImport.phase && snap.ctfImport.phase !== 'idle'
             ? h('span', { className: 'stat' }, '平台导入：' + String(snap.ctfImport.phase))
@@ -776,7 +830,7 @@
         newChallengeOpen ? h(NewChallengeModal, { onClose: () => setNewChallengeOpen(false), refresh }) : null,
         editChallenge ? h(EditChallengeModal, { key: editChallenge.id, challenge: editChallenge, onClose: () => setEditId(null), refresh }) : null,
         importOpen ? h(ImportModal, { onClose: () => setImportOpen(false), refresh }) : null,
-        settingsOpen ? h(SettingsModal, { onClose: () => setSettingsOpen(false) }) : null,
+        settingsOpen ? h(SettingsModal, { onClose: () => setSettingsOpen(false), refresh }) : null,
         showWorkbench
           ? h('div', { className: 'wb-drawer' }, Sidebar ? h(Sidebar) : h('div', { className: 'loading' }, '原工作台尚未就绪'))
           : null,

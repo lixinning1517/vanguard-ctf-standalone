@@ -456,8 +456,7 @@ try {
   await customCard.getByText('仅本次使用（内存生效）').waitFor()
   assert.equal(host.context.llm.hasSessionKey(host.context.llm.provider('openai-compatible')), true)
 
-  await browser.close()
-  browser = null
+  await page.close()
   await host.close()
 
   host = await startHost({ home, port: 0, vault })
@@ -471,6 +470,80 @@ try {
   assert.equal(host.context.llm.hasSessionKey(restartedCustom), false)
   assert.equal(host.context.llm.apiKey(restartedCustom), '')
   assert.equal(host.context.llm.keySource(restartedCustom), 'none')
+
+  // 5. Legacy workbench (/legacy) regression: default save mode, session-only toggle, true source labels, clear buttons, and authorized lock.
+  const legacyPage = await browser.newPage({ viewport: { width: 1280, height: 820 } })
+  legacyPage.setDefaultTimeout(10000)
+  legacyPage.on('console', msg => {
+    if (msg.type() === 'error' && !/status of 403/.test(msg.text())) consoleErrors.push('legacy: ' + msg.text())
+  })
+  legacyPage.on('pageerror', err => consoleErrors.push('legacy pageerror: ' + err.message))
+
+  await legacyPage.goto(`${base}/legacy#access=${host.token}`, { waitUntil: 'load' })
+  await legacyPage.getByRole('button', { name: '设置', exact: true }).click()
+  const legacyModal = legacyPage.locator('.modal')
+  await legacyModal.getByText('新填密钥去向：').waitFor()
+
+  const legacySaveModeBtn = legacyModal.getByRole('button', { name: '保存到本机', exact: true })
+  const legacySessionModeBtn = legacyModal.getByRole('button', { name: '仅本次使用', exact: true })
+  assert.equal(await legacySaveModeBtn.isDisabled(), false)
+  assert.equal(await legacySaveModeBtn.getAttribute('aria-pressed'), 'true')
+  assert.equal(await legacySessionModeBtn.getAttribute('aria-pressed'), 'false')
+
+  const legacyInputs = legacyModal.locator('input[type=password]')
+  assert.equal(await legacyInputs.nth(0).getAttribute('placeholder'), '输入 API Key（将保存到本机）')
+
+  // Preserve original legacy persistent save capability when not locally authorized.
+  await legacyInputs.nth(0).fill(diskSecret)
+  await legacyModal.getByRole('button', { name: '保存模型配置', exact: true }).click()
+  await legacyModal.getByText('DeepSeek API Key（已保存 Key）').waitFor()
+  assert.equal(await legacyInputs.nth(0).getAttribute('placeholder'), '已保存到本机，留空保持不变')
+  await legacyModal.getByText('检测到本机已保存密钥，当前无法授权本机执行', { exact: false }).waitFor()
+  assert.ok(JSON.parse(fs.readFileSync(host.configFile, 'utf8')).providers[0].sealedKey)
+
+  // Switch to session-only mode in legacy modal and configure Zhipu in memory only.
+  await legacySessionModeBtn.click()
+  assert.equal(await legacySessionModeBtn.getAttribute('aria-pressed'), 'true')
+  assert.equal(await legacyInputs.nth(1).getAttribute('placeholder'), '输入临时 API Key（仅存内存，不写磁盘）')
+  await legacyInputs.nth(1).fill(tempSecretA)
+  await legacyModal.getByRole('button', { name: '保存模型配置', exact: true }).click()
+  await legacyModal.getByText('智谱 API Key（仅本次使用 · 内存生效）').waitFor()
+  assert.equal(await legacyInputs.nth(1).getAttribute('placeholder'), '本次运行已在内存生效，留空保持不变')
+  const legacyDiskCheck = JSON.parse(fs.readFileSync(host.configFile, 'utf8'))
+  const zhipuOnDisk = legacyDiskCheck.providers.find(p => p.id === 'zhipu')
+  assert.equal(zhipuOnDisk.apiKey, '')
+  assert.equal(zhipuOnDisk.sealedKey, undefined)
+
+  // Active clear buttons for both session key and disk-saved key in legacy modal.
+  await legacyModal.getByRole('button', { name: '清除本次 Key', exact: true }).click()
+  await legacyModal.getByText('智谱 API Key（未配置）').waitFor()
+  assert.equal(host.context.llm.hasSessionKey(host.context.llm.provider('zhipu')), false)
+
+  await legacyModal.getByRole('button', { name: '清除已保存 Key', exact: true }).click()
+  await legacyModal.getByText('DeepSeek API Key（未配置）').waitFor()
+  assert.ok(JSON.parse(fs.readFileSync(host.configFile, 'utf8')).providers.every(p => !p.apiKey && !p.sealedKey))
+  await legacyModal.getByRole('button', { name: '关闭', exact: true }).click()
+
+  // Authorize local execution from legacy topbar, then verify persistent save mode is disabled.
+  legacyPage.once('dialog', dialog => dialog.accept())
+  await legacyPage.getByRole('button', { name: '确认风险并允许本地执行', exact: true }).click()
+  await legacyPage.locator('.topbar').getByText('（已授权）', { exact: false }).waitFor()
+  assert.equal(host.context.sandbox.localAuthorized, true)
+
+  await legacyPage.getByRole('button', { name: '设置', exact: true }).click()
+  await legacyModal.getByText('已授权本机执行：禁止将密钥写入磁盘', { exact: false }).waitFor()
+  assert.equal(await legacySaveModeBtn.isDisabled(), true)
+  assert.equal(await legacySessionModeBtn.getAttribute('aria-pressed'), 'true')
+  await legacyInputs.nth(2).fill(tempSecretB)
+  await legacyModal.getByRole('button', { name: '保存模型配置', exact: true }).click()
+  await legacyModal.getByText('自定义（OpenAI 兼容） API Key（仅本次使用 · 内存生效）').waitFor()
+  await legacyModal.getByRole('button', { name: '测试连接', exact: true }).click()
+  await legacyModal.getByText('连接成功：OK-B', { exact: false }).waitFor()
+  await legacyModal.getByRole('button', { name: '清除本次 Key', exact: true }).click()
+  await legacyModal.getByText('自定义（OpenAI 兼容） API Key（未配置）').waitFor()
+
+  await browser.close()
+  browser = null
 
   assertNoPlaintextSecretsOnDisk([diskSecret, tempSecretA, tempSecretB])
   assert.equal(consoleErrors.length, 0, 'Unexpected browser errors: ' + consoleErrors.join(' | '))
