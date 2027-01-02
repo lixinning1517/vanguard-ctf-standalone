@@ -1,8 +1,10 @@
 # vanguard-ctf standalone host
 
-## 0.5.3 / 0.5.4 桌面版执行方式与临时密钥
+## 0.5.3 / 0.5.4 / 0.5.5 桌面版执行方式、临时密钥与独立低权限凭据服务
 
-桌面和命令行宿主通过 [LocalExecution](local-execution.mjs) 校验本机授权，不再装载 [开发用 SandboxManager](sandbox.mjs)。设置要求 Docker、WSL 或强制隔离时，执行会被拒绝。授权后命令拥有当前用户权限，仅限可信题目。配置文件存在已保存的 API Key（含加密项）时不能授权本机执行，已授权时不能将密钥写入磁盘。应用不会自行删除或解密迁移已有磁盘密钥。「模型设置」新增「仅本次使用」临时密钥（只保存在主进程 [LocalLlm](llm.mjs) 私有内存中，绑定供应商与地址，不写入任何本地文件、日志或子进程环境，不回显前端，重启失效，可主动清除），可在不落盘的前提下兼容本机执行与第三方 OpenAI 兼容服务。
+桌面和命令行宿主通过 [LocalExecution](local-execution.mjs) 校验本机授权，不再装载 [开发用 SandboxManager](sandbox.mjs)。设置要求 Docker、WSL 或强制隔离时，执行会被拒绝。授权后命令拥有当前用户权限，仅限可信题目。配置文件 `providers.json` 存在旧版已保存的 API Key（含加密项）时不能授权本机执行，已授权时不能将密钥写入用户磁盘；应用不会自动删除或静默解密迁移已有磁盘密钥。
+
+0.5.5 新增独立于登录用户的低权限凭据托管服务（[协议](key-broker-protocol.mjs)、[服务端引擎](key-broker-service.mjs)、[逐连接校验客户端](key-broker-client.mjs) 与 [Windows 原生服务](../installer/CustCtfKeyBroker.cs)）：在受管理员写保护目录（`Program Files\CUSTCTF`）与独立虚拟服务账户（`NT SERVICE\CustCtfKeyBroker`）启用后，密钥首次录入即由服务端 DPAPI + 绑定地址认证加密保管，并仅代发已确认 HTTPS 地址的 `/models` 与 `/chat/completions`（禁止重定向、限制单次 Token 与 24 小时调用/Token 配额、跨进程返回前精确脱敏密钥），客户端每次发请求前在当前管道句柄独立调用 `GetNamedPipeServerProcessId` 核验服务进程身份。重启桌面应用无需重输密钥，且可在每次启动明确确认风险后正常本机执行。未安装或未通过隔离校验的环境保持安全默认（禁用服务托管，故障关闭不退回明文），同时完整保留「仅本次使用」内存临时密钥模式。
 
 [打包脚本](../scripts/stage-desktop.mjs) 单独复制 Python 环境，排除 Linux 镜像、沙盒管理器和测试目录。旧版安装和导入接口返回 HTTP 410。下文为原有架构及历史版本说明，涉及自动导入、启用 WSL 和容器执行的步骤不适用于本版。
 

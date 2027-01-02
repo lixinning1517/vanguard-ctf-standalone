@@ -577,7 +577,7 @@ export function createAppApi({ context, home, json, readBody }) {
     }
     if (method === 'GET' && p === '/host/overview') {
       try {
-        await context.llm.refreshBrokerStatus?.({ maxAgeMs: 1500 })
+        await context.llm.refreshBrokerStatus?.()
         json(res, 200, buildOverview())
       } catch (error) {
         json(res, 500, { ok: false, error: error?.message || String(error) })

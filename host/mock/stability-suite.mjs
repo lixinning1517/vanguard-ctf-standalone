@@ -15,7 +15,7 @@ const tests = [
   'desktop-local-test', 'sandbox-lifecycle-test', 'sandbox-setup-test', 'sandbox-smoke-test',
   'tool-enhancement-test', 'mcp-skill-test', 'ui-v2-nomodel-test',
   'ui-v2-controls-test', 'ui-v2-test', 'ui-sandbox-setup-test',
-  'model-catalog-test', 'session-key-test', 'electron-v2-smoke', 'windows-vault-test',
+  'model-catalog-test', 'session-key-test', 'key-broker-test', 'electron-v2-smoke', 'windows-vault-test',
 ]
 const results = []
 console.log('Test output', out)
