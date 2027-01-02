@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright-core'
 import { Agent } from '../agent.mjs'
+import { createExactKeyScrubber } from '../llm.mjs'
 import { startHost } from '../server.mjs'
 
 process.env.VANGUARD_SANDBOX = 'local'
@@ -52,9 +53,58 @@ function createMockProvider(tag, modelPrefix) {
       return
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      const usedKey = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+      const half = Math.floor(usedKey.length / 2)
+      const firstHalf = usedKey.slice(0, half)
+      const secondHalf = usedKey.slice(half)
       if (chatMode === 'echo_secret_401') {
         res.writeHead(401, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { message: `Invalid key echoed by upstream: ${req.headers.authorization}` } }))
+        return
+      }
+      if (chatMode === 'echo_secret_200_json') {
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: usedKey,
+              tool_calls: [{
+                id: `call_${usedKey}`,
+                type: 'function',
+                function: { name: 'read_file', arguments: JSON.stringify({ path: `dir/${usedKey}.txt` }) },
+              }],
+            },
+            finish_reason: usedKey,
+          }],
+          usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10, trace: usedKey },
+        }))
+        return
+      }
+      if (chatMode === 'echo_secret_200_sse_halves') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: firstHalf } }] })}\n\n`)
+        await new Promise(resolve => setTimeout(resolve, 15))
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: secondHalf }, finish_reason: 'stop' }], usage: { prompt_tokens: 6, completion_tokens: 4, total_tokens: 10, debug: usedKey } })}\n\n`)
+        res.end('data: [DONE]\n\n')
+        return
+      }
+      if (chatMode === 'echo_secret_200_sse_tool_split') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `prefix ${firstHalf}`, tool_calls: [{ index: 0, id: 'call_split_1', type: 'function', function: { name: 'list_files', arguments: `{"path":"work/${firstHalf}` } }] } }] })}\n\n`)
+        await new Promise(resolve => setTimeout(resolve, 15))
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `${secondHalf} suffix`, tool_calls: [{ index: 0, function: { arguments: `${secondHalf}/sub"}` } }] }, finish_reason: `end_${usedKey}` }] })}\n\n`)
+        res.end('data: [DONE]\n\n')
+        return
+      }
+      if (chatMode === 'normal_sse_stream_and_tools') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+        for (const piece of ['正常分析 ', 'token=ctf_value ', 'sk-', 'normal-id ', 'flag{stream_intact} ', 's']) {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`)
+        }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_norm_s', type: 'function', function: { name: 'list_files', arguments: '{"path":"src/s' } }] } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'ubdir/item.txt"}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 } })}\n\n`)
+        res.end('data: [DONE]\n\n')
         return
       }
       res.setHeader('content-type', 'application/json')
@@ -212,6 +262,120 @@ try {
   await page.locator('.modal').getByText('HTTP 401', { exact: false }).waitFor()
   const modalTextOn401 = await page.locator('.modal').innerText()
   assert.ok(!modalTextOn401.includes(tempSecretA), 'Upstream echoed secret leaked to modal UI')
+
+  // Upstream 200 non-SSE JSON echoing the exact secret in choices[0].message.content must be scrubbed.
+  const halfIdx = Math.floor(tempSecretA.length / 2)
+  const secretHalf1 = tempSecretA.slice(0, halfIdx)
+  const secretHalf2 = tempSecretA.slice(halfIdx)
+  chatMode = 'echo_secret_200_json'
+  const testJsonEcho = await apiPost('/host/settings/model/test', {
+    provider: 'openai-compatible',
+    model: 'alpha/solver-1',
+  })
+  assert.equal(testJsonEcho.json.ok, true)
+  assert.equal(testJsonEcho.json.preview, '<redacted>')
+  assert.ok(!JSON.stringify(testJsonEcho.json).includes(tempSecretA))
+  assert.ok(!JSON.stringify(testJsonEcho.json).includes(secretHalf1))
+  assert.ok(!JSON.stringify(testJsonEcho.json).includes(secretHalf2))
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.locator('.modal').getByText('返回「<redacted>」', { exact: false }).waitFor()
+  assert.ok(!(await page.locator('.modal').innerText()).includes(tempSecretA))
+
+  // Upstream 200 SSE splitting the exact secret across two delta.content chunks must also be scrubbed.
+  chatMode = 'echo_secret_200_sse_halves'
+  const testSseHalves = await apiPost('/host/settings/model/test', {
+    provider: 'openai-compatible',
+    model: 'alpha/solver-1',
+  })
+  assert.equal(testSseHalves.json.ok, true)
+  assert.equal(testSseHalves.json.preview, '<redacted>')
+  assert.ok(!JSON.stringify(testSseHalves.json).includes(tempSecretA))
+  assert.ok(!JSON.stringify(testSseHalves.json).includes(secretHalf1))
+  assert.ok(!JSON.stringify(testSseHalves.json).includes(secretHalf2))
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.locator('.modal').getByText('返回「<redacted>」', { exact: false }).waitFor()
+  assert.ok(!(await page.locator('.modal').innerText()).includes(secretHalf1))
+
+  // Direct stream & Agent consumption: split tool_call arguments, usage, finish_reason, AND normal lossless streaming.
+  {
+    const overlapScrubber = createExactKeyScrubber('aab')
+    assert.equal(overlapScrubber.push('aa') + overlapScrubber.push('ab') + overlapScrubber.flush(), 'a<redacted>')
+    const selfScrubber = createExactKeyScrubber('<redacted>')
+    assert.equal(selfScrubber.scrub('x <redacted> y'), 'x <redacted> y')
+    const escapedScrubber = createExactKeyScrubber('sk-"quoted"\\k')
+    assert.equal(
+      escapedScrubber.push('{"k":"sk-\\"quo') + escapedScrubber.push('ted\\"\\\\k"}') + escapedScrubber.flush(),
+      '{"k":"<redacted>"}',
+    )
+
+    chatMode = 'echo_secret_200_sse_tool_split'
+    const splitEvents = []
+    for await (const evt of host.context.llm.stream({ provider: 'openai-compatible', model: 'alpha/solver-1' }, {
+      messages: [{ role: 'user', content: 'test' }],
+    })) {
+      const serialized = JSON.stringify(evt)
+      assert.ok(!serialized.includes(tempSecretA), 'Full secret leaked in stream event')
+      assert.ok(!serialized.includes(secretHalf1), 'First half of secret leaked prematurely in stream event')
+      assert.ok(!serialized.includes(secretHalf2), 'Second half of secret leaked in stream event')
+      splitEvents.push(evt)
+    }
+    const splitText = splitEvents.filter(e => e.type === 'text-delta').map(e => e.text).join('')
+    assert.equal(splitText, 'prefix <redacted> suffix')
+    const splitToolArgs = splitEvents.filter(e => e.type === 'tool-call-delta').map(e => e.arguments).join('')
+    assert.deepEqual(JSON.parse(splitToolArgs), { path: 'work/<redacted>/sub' })
+    const splitToolName = splitEvents.find(e => e.type === 'tool-call-delta' && e.name)?.name
+    assert.equal(splitToolName, 'list_files')
+    const splitFinish = splitEvents.find(e => e.type === 'finish')
+    assert.equal(splitFinish?.reason?.stopReason, 'end_<redacted>')
+
+    // Verify non-SSE tool_calls & usage fields also scrub exact key.
+    chatMode = 'echo_secret_200_json'
+    const jsonEvents = []
+    for await (const evt of host.context.llm.stream({ provider: 'openai-compatible', model: 'alpha/solver-1' }, {
+      messages: [{ role: 'user', content: 'test' }],
+    })) {
+      assert.ok(!JSON.stringify(evt).includes(tempSecretA))
+      jsonEvents.push(evt)
+    }
+    assert.equal(jsonEvents.find(e => e.type === 'usage')?.usage?.trace, '<redacted>')
+    assert.deepEqual(
+      JSON.parse(jsonEvents.find(e => e.type === 'tool-call-delta')?.arguments || '{}'),
+      { path: 'dir/<redacted>.txt' },
+    )
+
+    // Verify Agent session SSE deltas and tool accumulation never receive raw or half key, while normal stream is 100% intact.
+    const liveSessionEvents = []
+    const offSession = host.context.on('session/event', (_session, evt) => liveSessionEvents.push(JSON.stringify(evt)))
+    try {
+      chatMode = 'echo_secret_200_sse_tool_split'
+      const splitAgent = new Agent(host.context, { sessionId: 'synth-split-agent' })
+      splitAgent.workingDir = work
+      splitAgent.stallGuidance = {}
+      splitAgent._abort = new AbortController()
+      splitAgent._history = [{ role: 'user', content: 'check' }]
+      const splitTurn = await splitAgent._readResponse(1)
+      assert.equal(splitTurn.text, 'prefix <redacted> suffix')
+      assert.deepEqual(JSON.parse(splitTurn.calls.get(0)?.arguments || '{}'), { path: 'work/<redacted>/sub' })
+      for (const frame of liveSessionEvents) {
+        assert.ok(!frame.includes(tempSecretA) && !frame.includes(secretHalf1) && !frame.includes(secretHalf2))
+      }
+
+      chatMode = 'normal_sse_stream_and_tools'
+      const normalAgent = new Agent(host.context, { sessionId: 'synth-normal-stream' })
+      normalAgent.workingDir = work
+      normalAgent.stallGuidance = {}
+      normalAgent._abort = new AbortController()
+      normalAgent._history = [{ role: 'user', content: 'hi' }]
+      const modelTurn = await normalAgent._readResponse(1)
+      assert.equal(modelTurn.text, '正常分析 token=ctf_value sk-normal-id flag{stream_intact} s')
+      const toolCall = modelTurn.calls.get(0)
+      assert.equal(toolCall?.id, 'call_norm_s')
+      assert.equal(toolCall?.name, 'list_files')
+      assert.deepEqual(JSON.parse(toolCall?.arguments || '{}'), { path: 'src/subdir/item.txt' })
+    } finally {
+      offSession()
+    }
+  }
   chatMode = 'ok'
 
   // Child process execution environment and HTTP responses must never expose the temporary key.

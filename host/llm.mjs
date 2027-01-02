@@ -20,6 +20,96 @@ function textOf(content) {
   return String(content ?? '')
 }
 
+export function createExactKeyScrubber(apiKey, replacement = '<redacted>') {
+  const raw = String(apiKey ?? '')
+  if (!raw) {
+    return {
+      scrub: value => String(value ?? ''),
+      push: chunk => String(chunk ?? ''),
+      flush: () => '',
+    }
+  }
+  const escaped = JSON.stringify(raw).slice(1, -1)
+  const patterns = escaped !== raw ? [escaped, raw] : [raw]
+
+  function drainComplete(input) {
+    let rest = String(input ?? '')
+    let emitted = ''
+    while (rest) {
+      let bestIndex = -1
+      let bestPattern = ''
+      for (const pat of patterns) {
+        const idx = rest.indexOf(pat)
+        if (idx !== -1 && (bestIndex === -1 || idx < bestIndex || (idx === bestIndex && pat.length > bestPattern.length))) {
+          bestIndex = idx
+          bestPattern = pat
+        }
+      }
+      if (bestIndex === -1) break
+      emitted += rest.slice(0, bestIndex) + replacement
+      rest = rest.slice(bestIndex + bestPattern.length)
+    }
+    return { emitted, rest }
+  }
+
+  function scrub(value) {
+    const { emitted, rest } = drainComplete(value)
+    return emitted + rest
+  }
+
+  function longestPrefixSuffix(text) {
+    let keep = 0
+    for (const pat of patterns) {
+      const maxLen = Math.min(text.length, pat.length - 1)
+      for (let len = maxLen; len > keep; len--) {
+        if (pat.startsWith(text.slice(text.length - len))) {
+          keep = len
+          break
+        }
+      }
+    }
+    return keep
+  }
+
+  let pending = ''
+  return {
+    scrub,
+    push(chunk) {
+      const str = String(chunk ?? '')
+      if (!str) return ''
+      const { emitted, rest } = drainComplete(pending + str)
+      const keep = longestPrefixSuffix(rest)
+      if (keep === 0) {
+        pending = ''
+        return emitted + rest
+      }
+      const safe = rest.slice(0, rest.length - keep)
+      pending = rest.slice(rest.length - keep)
+      return emitted + safe
+    },
+    flush() {
+      if (!pending) return ''
+      const tail = pending
+      pending = ''
+      return scrub(tail)
+    },
+  }
+}
+
+function scrubObjectStrings(value, scrubFn, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return value
+  if (typeof value === 'string') return scrubFn(value)
+  if (Array.isArray(value)) return value.map(item => scrubObjectStrings(item, scrubFn, depth + 1))
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) {
+      out[scrubFn(key)] = scrubObjectStrings(item, scrubFn, depth + 1)
+    }
+    return out
+  }
+  return value
+}
+
 export class LocalLlm {
   #sessionKeys = new Map()
 
@@ -196,10 +286,8 @@ export class LocalLlm {
     if (effort) body.reasoning_effort = effort
     if (options.extraBody && typeof options.extraBody === 'object') Object.assign(body, options.extraBody)
 
-    const scrubSecret = value => {
-      const raw = String(value ?? '')
-      return redactSensitiveText(apiKey ? raw.replaceAll(apiKey, '<redacted>') : raw)
-    }
+    const keyScrubber = createExactKeyScrubber(apiKey)
+    const scrubSecret = value => redactSensitiveText(keyScrubber.scrub(value))
 
     let response
     try {
@@ -246,23 +334,24 @@ export class LocalLlm {
       } catch {
         throw fail('模型返回了无法解析的响应', { code: 'BAD_RESPONSE' })
       }
-      if (data?.usage) yield { type: 'usage', usage: data.usage }
+      if (data?.usage) yield { type: 'usage', usage: scrubObjectStrings(data.usage, keyScrubber.scrub) }
       const message = data?.choices?.[0]?.message || {}
       if (typeof message.content === 'string' && message.content) {
-        yield { type: 'text-delta', text: message.content }
+        const safeText = keyScrubber.scrub(message.content)
+        if (safeText) yield { type: 'text-delta', text: safeText }
       }
       if (Array.isArray(message.tool_calls)) {
         for (const [index, call] of message.tool_calls.entries()) {
           yield {
             type: 'tool-call-delta',
             index,
-            id: call.id || `call_${index}`,
-            name: call.function?.name || '',
-            arguments: call.function?.arguments || '{}',
+            id: keyScrubber.scrub(call.id || `call_${index}`),
+            name: keyScrubber.scrub(call.function?.name || ''),
+            arguments: keyScrubber.scrub(call.function?.arguments || '{}'),
           }
         }
       }
-      const finish = data?.choices?.[0]?.finish_reason
+      const finish = data?.choices?.[0]?.finish_reason ? keyScrubber.scrub(data.choices[0].finish_reason) : null
       yield { type: 'finish', reason: finish === 'length' ? { kind: 'length' } : { kind: 'completed', stopReason: finish || 'stop' } }
       return
     }
@@ -272,11 +361,25 @@ export class LocalLlm {
     let buffer = ''
     let finish = null
     let done = false
+    const textScrubber = createExactKeyScrubber(apiKey)
+    const toolArgScrubbers = new Map()
+    const argScrubberFor = index => {
+      let item = toolArgScrubbers.get(index)
+      if (!item) {
+        item = createExactKeyScrubber(apiKey)
+        toolArgScrubbers.set(index, item)
+      }
+      return item
+    }
     try {
       while (!done) {
         const chunk = await reader.read()
-        if (chunk.done) break
-        buffer += decoder.decode(chunk.value, { stream: true })
+        if (chunk.done) {
+          buffer += decoder.decode()
+          if (buffer.trim()) buffer += '\n'
+        } else {
+          buffer += decoder.decode(chunk.value, { stream: true })
+        }
         let newline
         while ((newline = buffer.indexOf('\n')) >= 0) {
           const line = buffer.slice(0, newline).trim()
@@ -288,37 +391,64 @@ export class LocalLlm {
           let json
           try { json = JSON.parse(payload) } catch { continue }
           if (json?.error) {
-            throw fail(scrubSecret(json.error.message || '模型返回错误'), { code: json.error.code || 'MODEL_ERROR' })
+            const errCode = json.error.code ? keyScrubber.scrub(json.error.code) : 'MODEL_ERROR'
+            throw fail(scrubSecret(json.error.message || '模型返回错误'), { code: errCode })
           }
-          if (json?.usage) yield { type: 'usage', usage: json.usage }
+          if (json?.usage) yield { type: 'usage', usage: scrubObjectStrings(json.usage, keyScrubber.scrub) }
           const choice = json?.choices?.[0]
           if (!choice) continue
           const delta = choice.delta || choice.message || {}
           if (typeof delta.content === 'string' && delta.content) {
-            yield { type: 'text-delta', text: delta.content }
+            const safeText = textScrubber.push(delta.content)
+            if (safeText) yield { type: 'text-delta', text: safeText }
           }
           if (Array.isArray(delta.tool_calls)) {
             for (const call of delta.tool_calls) {
-              yield {
-                type: 'tool-call-delta',
-                index: Number.isInteger(call.index) ? call.index : 0,
-                id: call.id || '',
-                name: call.function?.name || '',
-                arguments: call.function?.arguments || '',
+              const index = Number.isInteger(call.index) ? call.index : 0
+              const safeId = call.id ? keyScrubber.scrub(call.id) : ''
+              const safeName = call.function?.name ? keyScrubber.scrub(call.function.name) : ''
+              const rawArgs = typeof call.function?.arguments === 'string' ? call.function.arguments : ''
+              const safeArgs = rawArgs ? argScrubberFor(index).push(rawArgs) : ''
+              if (safeId || safeName || safeArgs) {
+                yield {
+                  type: 'tool-call-delta',
+                  index,
+                  id: safeId,
+                  name: safeName,
+                  arguments: safeArgs,
+                }
               }
             }
           }
-          if (choice.finish_reason) finish = choice.finish_reason
+          if (choice.finish_reason) finish = keyScrubber.scrub(choice.finish_reason)
         }
+        if (chunk.done) break
       }
     } catch (error) {
       if (error?.name === 'AbortError') {
         yield { type: 'finish', reason: { kind: 'aborted' } }
         return
       }
+      if (apiKey && typeof error?.message === 'string' && error.message.includes(apiKey)) {
+        throw fail(scrubSecret(error.message), { code: error.code, status: error.status })
+      }
       throw error
     } finally {
       try { reader.releaseLock() } catch { /* ignore */ }
+    }
+    const tailText = textScrubber.flush()
+    if (tailText) yield { type: 'text-delta', text: tailText }
+    for (const [index, scrubber] of toolArgScrubbers.entries()) {
+      const tailArgs = scrubber.flush()
+      if (tailArgs) {
+        yield {
+          type: 'tool-call-delta',
+          index,
+          id: '',
+          name: '',
+          arguments: tailArgs,
+        }
+      }
     }
     yield { type: 'finish', reason: finish === 'length' ? { kind: 'length' } : { kind: 'completed', stopReason: finish || 'stop' } }
   }
