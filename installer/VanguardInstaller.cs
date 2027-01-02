@@ -737,15 +737,22 @@ sealed class InstallForm : Form
 
     public void RenderPreview(string outputPath)
     {
-        string dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        string full = Path.GetFullPath(outputPath);
+        string dir = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        CreateControl();
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(-3200, -3200);
+        ShowInTaskbar = false;
+        Show();
         PerformLayout();
+        Refresh();
+        Application.DoEvents();
         using (var bmp = new Bitmap(Width, Height))
         {
             DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
-            bmp.Save(outputPath, System.Drawing.Imaging.ImageFormat.Png);
+            bmp.Save(full, System.Drawing.Imaging.ImageFormat.Png);
         }
+        Hide();
     }
 
     protected override void Dispose(bool disposing)

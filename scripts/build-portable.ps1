@@ -33,20 +33,24 @@ if (Test-Path $newExe) { Remove-Item -LiteralPath $newExe -Force }
 Rename-Item -LiteralPath $oldExe -NewName 'CUSTCTF.exe'
 
 $icoPath = Join-Path $root 'host\assets\cust-emblem.ico'
-$rceditCandidates = @(
-    $env:RCEDIT_EXE,
-    (Join-Path $root 'build\rcedit-x64.exe')
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
-if ($rceditCandidates.Count -gt 0 -and (Test-Path -LiteralPath $icoPath)) {
-    & $rceditCandidates[0] $newExe `
+$localRcedit = Join-Path $root 'build\rcedit-x64.exe'
+$rceditExe = $null
+if ($env:RCEDIT_EXE -and (Test-Path -LiteralPath $env:RCEDIT_EXE)) {
+    $rceditExe = $env:RCEDIT_EXE
+} elseif (Test-Path -LiteralPath $localRcedit) {
+    $rceditExe = $localRcedit
+}
+if ($rceditExe -and (Test-Path -LiteralPath $icoPath)) {
+    $ver4 = if ($version -match '^\d+\.\d+\.\d+$') { "$version.0" } else { '0.5.1.0' }
+    & $rceditExe $newExe `
         --set-icon $icoPath `
         --set-version-string 'ProductName' 'CUST CTF' `
-        --set-version-string 'FileDescription' 'CUST CTF 解题工作台' `
+        --set-version-string 'FileDescription' 'CUST CTF Workbench' `
         --set-version-string 'CompanyName' 'Changchun University of Science and Technology' `
-        --set-file-version $version `
-        --set-product-version $version
-    if ($LASTEXITCODE -ne 0) { throw 'rcedit failed to stamp CUSTCTF.exe icon/version' }
-    Write-Output 'stamped CUSTCTF.exe with CUST emblem icon and PE metadata'
+        --set-file-version $ver4 `
+        --set-product-version $ver4
+    if ($LASTEXITCODE -ne 0) { throw "rcedit failed with exit code $LASTEXITCODE" }
+    Write-Output "stamped CUSTCTF.exe with CUST emblem icon ($rceditExe)"
 }
 
 # 2. Application sources.
