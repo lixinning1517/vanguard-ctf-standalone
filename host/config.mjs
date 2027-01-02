@@ -52,6 +52,14 @@ const DEFAULT_PROVIDERS = [
       { id: 'glm-4.5-air', name: 'GLM-4.5 Air' },
     ],
   },
+  {
+    id: 'openai-compatible',
+    name: '自定义（OpenAI 兼容）',
+    baseURL: '',
+    apiKeyEnv: '',
+    apiKey: '',
+    models: [],
+  },
 ]
 
 function normalizeProvider(raw, fallback) {

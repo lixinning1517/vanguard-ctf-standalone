@@ -1,7 +1,7 @@
 {
   "name": "vanguard-ctf-standalone",
   "productName": "CUST CTF",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",

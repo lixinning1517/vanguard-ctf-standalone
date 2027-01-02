@@ -5,6 +5,9 @@ const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 export function parseProviderBaseUrl(raw) {
   const address = String(raw ?? '').trim()
+  if (!/^https?:\/\/[^/]/i.test(address) || /[\x00-\x1f\x7f]/.test(address) || address.split('/')[2].includes('@')) {
+    throw new Error('请填写完整且不含凭据的模型地址')
+  }
   let base
   try { base = new URL(address) } catch { throw new Error('请填写完整的 Base URL') }
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password

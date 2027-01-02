@@ -634,7 +634,9 @@ export async function startHost(options = {}) {
             const target = next.providers.find(p => p.id === item.id)
             if (!target) continue
             const address = typeof item.baseURL === 'string' && item.baseURL.trim()
-            if (address && address !== target.baseURL) {
+            if (item.baseURL !== undefined && !address && target.baseURL) throw new Error('请填写完整的模型地址')
+            const addressChanged = address && address !== target.baseURL
+            if (addressChanged) {
               if (item.confirmPreviousBaseURL !== target.baseURL) {
                 json(res, 409, { ok: false, code: 'confirm_base_url', error: '请核对并确认模型地址变更。' })
                 return
@@ -657,6 +659,10 @@ export async function startHost(options = {}) {
                   : { id: String(value?.id ?? '').trim(), name: String(value?.name ?? value?.id ?? '').trim() }))
                 .filter(model => model.id)
               if (models.length) target.models = models
+            }
+            // Allow an unused custom slot, but validate even unchanged URLs from older settings.
+            if (!addressChanged && (target.baseURL || target.apiKey || target.models.length)) {
+              parseProviderBaseUrl(target.baseURL)
             }
           }
           if (body.default && typeof body.default === 'object') {

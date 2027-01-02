@@ -3,28 +3,43 @@ import { Check, RefreshCw, Cpu, ExternalLink, HardDrive, KeyRound, Moon, Sun, Te
 import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
 import type { ModelSettings, ProviderInfo, Theme } from '../types'
-import { Alert, Button, Field, Modal, Select, TextInput } from './ui'
+import { Alert, Button, Checkbox, Field, Modal, Select, TextInput } from './ui'
 import { SandboxSettingsSection } from './SandboxSupport'
 
-type Catalog = { ids: string[]; available?: string[]; manual?: string[]; note?: string; error?: string; rev?: number }
-
-function mergeModels(provider: ProviderInfo, catalog?: Catalog) {
-  const saved = new Map(provider.models.map(model => [model.id, model]))
-  for (const id of catalog?.ids ?? []) {
-    if (!saved.has(id)) saved.set(id, { id, name: id })
-  }
-  return Array.from(saved.values())
+type Catalog = {
+  available?: string[]
+  manual?: string[]
+  partial?: boolean
+  replace?: boolean
+  error?: string
 }
 
-function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd }: {
+function catalogIds(catalog?: Catalog) {
+  return new Set([...(catalog?.available ?? []), ...(catalog?.manual ?? [])])
+}
+
+// Keep the saved list unless the user explicitly requests a full replacement.
+function mergeModels(provider: ProviderInfo, catalog?: Catalog) {
+  const ids = catalogIds(catalog)
+  const models = new Map(provider.models.filter(m => !catalog?.replace || ids.has(m.id)).map(m => [m.id, m]))
+  for (const id of ids) {
+    if (!models.has(id)) models.set(id, { id, name: id })
+  }
+  return Array.from(models.values())
+}
+
+function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd, onReplace }: {
   item: ProviderInfo; catalog?: Catalog; selected: string; disabled: boolean
-  onSelect: (id: string) => void; onAdd: (id: string) => void
+  onSelect: (id: string) => void; onAdd: (id: string) => void; onReplace: (replace: boolean) => void
 }) {
   const [query, setQuery] = useState('')
   const [manual, setManual] = useState(false)
   const [value, setValue] = useState('')
-  useEffect(() => { setQuery('') }, [catalog?.rev])
-  const models = catalog?.available?.map(id => ({ id })) ?? mergeModels(item, catalog)
+  const ids = catalogIds(catalog)
+  const available = catalog?.available
+  const models = available ? Array.from(ids, id => ({ id })) : mergeModels(item, catalog)
+  const missing = available ? item.models.filter(model => !ids.has(model.id)).length : 0
+  useEffect(() => { setQuery('') }, [available])
   const match = models.filter(model => model.id.toLowerCase().includes(query.trim().toLowerCase()))
   const id = value.trim()
   const valid = id && !/[\s<>\x00-\x1f\x7f]/.test(id)
@@ -38,15 +53,25 @@ function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd }: {
   return (
     <>
       {catalog?.error && <Alert kind="error">{catalog.error}</Alert>}
-      {catalog?.note && <span className="muted" role="status">{catalog.note}</span>}
-      {(models.length > 8 || Boolean(query)) && <TextInput type="search" placeholder="搜索模型 ID" value={query} onChange={e => setQuery(e.target.value)} />}
+      {available && (
+        <span className="muted" role="status">
+          已获取 {available.length} 个模型{catalog?.partial ? '（仅首批）' : ''}
+          {ids.size > available.length ? `，另有 ${ids.size - available.length} 个手动添加项` : ''}。
+        </span>
+      )}
+      {missing > 0 && !catalog?.partial && (
+        <Checkbox checked={Boolean(catalog?.replace)} onChange={onReplace} disabled={disabled}
+          label={`保存时移除本次未列出的 ${missing} 个旧模型`}
+          hint="默认保留。移除后，使用旧模型的会话需要重新选择模型。" />
+      )}
+      {(models.length > 8 || query) && <TextInput type="search" placeholder="搜索模型 ID" value={query} onChange={e => setQuery(e.target.value)} />}
       <div className="provider-models">
         {match.map(model => (
           <button type="button" className="model-chip" key={model.id} disabled={disabled}
             aria-pressed={selected === model.id} title={`将 ${model.id} 设为默认模型`}
             onClick={() => onSelect(model.id)}>{model.id}</button>
         ))}
-        {!match.length && <span className="muted">暂无匹配模型</span>}
+        {!match.length && <span className="muted">{query ? '暂无匹配模型' : '填写地址和密钥后获取，或手动添加模型。'}</span>}
       </div>
       {manual ? (
         <div className="input-row">
@@ -96,7 +121,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const dirty = Boolean(data) && (
     providerId !== data?.default.provider || modelId !== data?.default.model
     || (limits !== null && JSON.stringify(limits) !== JSON.stringify(data?.limits))
-    || data?.providers.some(item => mergeModels(item, catalogs[item.id]).length > item.models.length)
+    || data?.providers.some(item => catalogs[item.id]?.replace || mergeModels(item, catalogs[item.id]).length > item.models.length)
     || Object.values(keys).some(value => value.trim()) || clearKeys.size > 0
     || Object.entries(baseURLs).some(([id, value]) => value !== data?.providers.find(item => item.id === id)?.baseURL)
   )
@@ -105,7 +130,10 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setProviderId(id)
     const next = data?.providers.find(item => item.id === id)
     const choices = next ? mergeModels(next, catalogs[id]) : []
-    if (!choices.some(model => model.id === modelId)) setModelId(choices[0]?.id || '')
+    const catalog = catalogs[id]
+    if (next && catalog?.available && baseURLs[id]?.trim() !== next.baseURL && !catalog.partial) {
+      if (!catalogIds(catalog).has(modelId)) setModelId(catalog.available[0])
+    } else if (!choices.some(model => model.id === modelId)) setModelId(choices[0]?.id || '')
     setTestResult(null)
     setMessage('')
   }
@@ -117,10 +145,9 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setMessage('')
   }
 
-  function resetCatalog(item: ProviderInfo) {
-    const current = catalogs[item.id]
-    const manual = current?.manual || []
-    setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual, rev: (current?.rev || 0) + 1 } }))
+  function resetCatalog(item: ProviderInfo, error?: string) {
+    const manual = catalogs[item.id]?.manual || []
+    setCatalogs(old => ({ ...old, [item.id]: { manual, error } }))
     if (providerId === item.id && !manual.includes(modelId) && !item.models.some(model => model.id === modelId)) {
       setModelId(item.models[0]?.id || '')
     }
@@ -132,14 +159,9 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     const baseURL = baseURLs[item.id]?.trim()
     const apiKey = keys[item.id]?.trim()
     const changed = baseURL !== item.baseURL
-    const previous = catalogs[item.id] || { ids: [] }
-    const manual = previous.manual || []
-    const nextRev = (previous.rev || 0) + 1
+    const previous = catalogs[item.id]
     function showError(error: string) {
-      setCatalogs(old => ({ ...old, [item.id]: { ids: manual, manual, error, rev: nextRev } }))
-      if (providerId === item.id && !manual.includes(modelId) && !item.models.some(model => model.id === modelId)) {
-        setModelId(item.models[0]?.id || '')
-      }
+      resetCatalog(item, error)
     }
     if (!baseURL) return showError('请填写 Base URL')
     if (changed && !apiKey) return showError('地址已更改，请为新地址重新填写 API Key')
@@ -149,12 +171,12 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setMessage('')
     try {
       const result = await api.discoverModels({ provider: item.id, baseURL, apiKey, confirmPreviousBaseURL: item.baseURL })
-      const available = Array.from(new Set([...result.ids, ...manual]))
-      if (providerId === item.id && !available.includes(modelId) && (changed || !item.models.some(model => model.id === modelId))) {
-        setModelId(available[0] || item.models[0]?.id || '')
+      const next = { available: result.ids, manual: previous?.manual, partial: result.partial }
+      if (providerId === item.id && !catalogIds(next).has(modelId)
+        && ((changed && !result.partial) || !item.models.some(model => model.id === modelId))) {
+        setModelId(result.ids[0])
       }
-      const note = `已获取 ${result.ids.length} 个模型${result.partial ? '（仅首批）' : ''}。下方仅显示本次结果${manual.length ? '与手动添加项' : ''}，点击选用。保存时保留原有模型。`
-      setCatalogs(old => ({ ...old, [item.id]: { ids: available, available, manual, note, rev: nextRev } }))
+      setCatalogs(old => ({ ...old, [item.id]: next }))
     } catch (failure) {
       showError(errorMessage(failure))
     } finally {
@@ -164,6 +186,10 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
 
   async function save() {
     if (!data || busy) return
+    if (data.providers.some(item => !baseURLs[item.id]?.trim() && (item.baseURL || keys[item.id]?.trim() || catalogIds(catalogs[item.id]).size))) {
+      setError('请填写服务商的 Base URL')
+      return
+    }
     if (!providerId || !modelId) { setError('请选择默认供应商和模型'); return }
     if (clearKeys.has(providerId) && keys[providerId]?.trim()) { setError('不能同时填写并清除同一个供应商的 Key'); return }
     setSaving(true)
@@ -175,7 +201,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           id: item.id,
           baseURL: baseURLs[item.id]?.trim() || item.baseURL,
           confirmPreviousBaseURL: item.baseURL,
-          ...(catalogs[item.id]?.ids.length ? { models: mergeModels(item, catalogs[item.id]) } : {}),
+          ...(catalogIds(catalogs[item.id]).size ? { models: mergeModels(item, catalogs[item.id]) } : {}),
           ...(keys[item.id]?.trim() ? { apiKey: keys[item.id].trim() } : {}),
           ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
         })),
@@ -260,6 +286,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
             </Field>
             <Field label="默认模型">
               <Select value={modelId} onChange={event => { setModelId(event.target.value); setTestResult(null) }} disabled={busy}>
+                {!models.length && <option value="">请获取或手动添加模型</option>}
                 {models.map(model => <option key={model.id} value={model.id}>{model.name === model.id ? model.id : `${model.name} · ${model.id}`}</option>)}
               </Select>
             </Field>
@@ -333,8 +360,9 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                         ) : null}
                       </div>
                     </Field>
-                    <Field label="Base URL" hint="OpenAI 兼容接口的基础地址。">
+                    <Field label="Base URL" hint="使用 HTTPS，仅本机回环地址允许 HTTP。">
                       <TextInput
+                        placeholder="https://example.com/v1"
                         value={baseURLs[item.id] || ''}
                         onChange={event => {
                           resetCatalog(item)
@@ -345,15 +373,23 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                       />
                     </Field>
                   </div>
-                  <ModelChoices key={`${item.id}:${catalogs[item.id]?.rev || 0}:${catalogs[item.id]?.available ? 'fetched' : 'configured'}`} item={item} catalog={catalogs[item.id]} disabled={busy}
+                  <ModelChoices item={item} catalog={catalogs[item.id]} disabled={busy}
                     selected={providerId === item.id ? modelId : ''} onSelect={id => selectModel(item, id)}
+                    onReplace={replace => {
+                      const next = { ...catalogs[item.id], replace }
+                      setCatalogs(old => ({ ...old, [item.id]: next }))
+                      if (replace && providerId === item.id && !catalogIds(next).has(modelId)) {
+                        selectModel(item, next.available?.[0] ?? '')
+                      }
+                    }}
                     onAdd={id => {
                       setCatalogs(old => {
-                        const current = old[item.id]
-                        const manual = Array.from(new Set([...(current?.manual || []), id]))
-                        const ids = Array.from(new Set([...(current?.ids || []), id]))
-                        const available = current?.available ? Array.from(new Set([...current.available, id])) : undefined
-                        return { ...old, [item.id]: { ...current, ids, manual, ...(available ? { available } : {}), error: undefined } }
+                        const previous = old[item.id]
+                        const manual = Array.from(new Set([...(previous?.manual || []), id]))
+                        const next = { ...previous, manual }
+                        const ids = catalogIds(next)
+                        if (item.models.every(model => ids.has(model.id))) next.replace = false
+                        return { ...old, [item.id]: next }
                       })
                       selectModel(item, id)
                     }} />
