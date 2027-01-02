@@ -72,7 +72,7 @@ export const api = {
   saveModelSettings(payload: unknown) {
     return request<{ ok: boolean; model: ModelSettings }>('/host/settings/model', { method: 'POST', body: JSON.stringify(payload) })
   },
-  discoverModels(payload: { provider: string; baseURL: string; apiKey?: string; confirmPreviousBaseURL?: string }) {
+  discoverModels(payload: { provider: string; baseURL: string; apiKey?: string; confirmPreviousBaseURL?: string; useBroker?: boolean }) {
     return request<{ ok: boolean; ids: string[]; partial: boolean }>('/host/settings/model/discover', {
       method: 'POST', body: JSON.stringify(payload), timeoutMs: 15000,
     })

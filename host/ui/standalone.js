@@ -477,14 +477,18 @@
     const [providerId, setProviderId] = useState('')
     const [modelId, setModelId] = useState('')
     const [keys, setKeys] = useState({})
-    const [sessionOnly, setSessionOnly] = useState(false)
+    const [keyMode, setKeyMode] = useState('saved')
+    const [stagedClears, setStagedClears] = useState({})
 
     useEffect(() => {
       hostCall('/host/settings').then(result => {
         setData(result.model)
         setProviderId(result.model.default.provider)
         setModelId(result.model.default.model)
-        setSessionOnly(Boolean(result.model.localAuthorized))
+        const brokerReady = Boolean(result.model.broker && result.model.broker.available && result.model.broker.isolationVerified)
+        if (brokerReady) setKeyMode('broker')
+        else if (result.model.localAuthorized) setKeyMode('session')
+        else setKeyMode('saved')
       }).catch(error => setErr(error.message))
     }, [])
 
@@ -500,39 +504,82 @@
     const provider = data.providers.find(item => item.id === providerId) || data.providers[0] || { models: [] }
     const models = provider.models || []
     const localAuthorized = Boolean(data.localAuthorized)
-    const effectiveSessionOnly = localAuthorized || sessionOnly
+    const brokerReady = Boolean(data.broker && data.broker.available && data.broker.isolationVerified)
+    const effectiveMode = keyMode === 'broker'
+      ? (brokerReady ? 'broker' : (localAuthorized ? 'session' : 'saved'))
+      : (localAuthorized && keyMode === 'saved' ? 'session' : keyMode)
     const hasSavedOnDisk = Boolean(data.savedCredentialsPresent || data.providers.some(item => item.hasSavedKey || item.keySource === 'saved'))
+    const faultedBrokers = data.providers.filter(item => item.brokerManaged && item.brokerIssue)
 
     function sourceLabel(item) {
+      const staged = stagedClears[item.id]
+      if (staged === 'broker') return '（待保存清除托管 Key）'
+      if (staged === 'unbind') return '（待保存仅本地解绑）'
+      if (staged === 'saved') return '（待保存清除旧版已存 Key）'
+      if (item.hasBrokerKey && item.hasSavedKey) return '（服务托管 · 免重输；磁盘仍存旧版已保存 Key）'
+      if (item.hasBrokerKey || (item.brokerManaged && !item.brokerIssue)) return '（服务托管 · 重启免重输）'
+      if (item.brokerManaged && item.brokerIssue) {
+        return item.brokerIssue === 'broker_url_mismatch' ? '（服务托管地址不匹配 · 已拒绝调用）' : '（服务托管不可用 · 已拒绝调用）'
+      }
       if (item.hasSessionKey && item.hasSavedKey) return '（仅本次使用 · 内存生效；磁盘仍存旧 Key）'
       if (item.hasSessionKey || item.keySource === 'session') return '（仅本次使用 · 内存生效）'
-      if (item.hasSavedKey || item.keySource === 'saved') return '（已保存 Key）'
+      if (item.hasSavedKey || item.keySource === 'saved') return '（已保存 Key） · 旧版磁盘'
       if (item.keySource === 'environment') return '（环境变量提供）'
+      if (item.brokerOrphaned) return '（未关联 · 托管服务仍存旧 Key）'
       return '（未配置）'
     }
 
     function inputPlaceholder(item) {
+      const staged = stagedClears[item.id]
+      if (staged === 'broker') return '点击保存模型配置以清除托管 Key，或点撤销'
+      if (staged === 'unbind') return '点击保存模型配置以解除本地托管关联，或点撤销'
+      if (staged === 'saved') return '点击保存模型配置以清除已存 Key，或点撤销'
+      if (item.hasBrokerKey) return '已由独立服务加密托管，留空保持不变'
+      if (item.brokerManaged && item.brokerIssue) return '托管服务异常已拒绝调用，请恢复服务或改用仅本次使用'
       if (item.hasSessionKey || item.keySource === 'session') return '本次运行已在内存生效，留空保持不变'
       if (item.hasSavedKey || item.keySource === 'saved') return '已保存到本机，留空保持不变'
       if (item.keySource === 'environment') return '已由环境变量提供，留空保持不变'
-      return effectiveSessionOnly ? '输入临时 API Key（仅存内存，不写磁盘）' : '输入 API Key（将保存到本机）'
+      if (effectiveMode === 'broker') return '输入 API Key（交由独立服务加密托管，重启免重输）'
+      return effectiveMode === 'session' ? '输入临时 API Key（仅存内存，不写磁盘）' : '输入 API Key（将保存到本机）'
     }
 
     async function saveModel() {
       setSaving(true); setErr(''); setMessage('')
       try {
-        const providers = Object.entries(keys).filter(([, value]) => value && value.trim()).map(([id, value]) => (
-          effectiveSessionOnly ? { id, sessionKey: value.trim() } : { id, apiKey: value.trim() }
-        ))
+        const providerPatches = new Map()
+        for (const [id, value] of Object.entries(keys)) {
+          if (!value || !value.trim()) continue
+          const patch = effectiveMode === 'broker'
+            ? { id, brokerKey: value.trim() }
+            : effectiveMode === 'session'
+              ? { id, sessionKey: value.trim() }
+              : { id, apiKey: value.trim() }
+          providerPatches.set(id, patch)
+        }
+        for (const [id, action] of Object.entries(stagedClears)) {
+          if (!action) continue
+          const current = providerPatches.get(id) || { id }
+          if (action === 'broker') current.clearBrokerKey = true
+          else if (action === 'unbind') current.unbindBrokerLocal = true
+          else if (action === 'saved') current.clearKey = true
+          providerPatches.set(id, current)
+        }
+        const providers = [...providerPatches.values()]
+        const typedCount = Object.values(keys).filter(v => v && v.trim()).length
         const result = await hostCall('/host/settings/model', { providers, default: { provider: providerId, model: modelId } })
         setData(result.model)
-        if (result.model.localAuthorized) setSessionOnly(true)
+        const nextBrokerReady = Boolean(result.model.broker && result.model.broker.available && result.model.broker.isolationVerified)
+        if (keyMode === 'broker' && !nextBrokerReady) setKeyMode(result.model.localAuthorized ? 'session' : 'saved')
+        else if (result.model.localAuthorized && keyMode === 'saved') setKeyMode(nextBrokerReady ? 'broker' : 'session')
         setKeys({})
+        setStagedClears({})
         if (refresh) await refresh()
-        setMessage(providers.length
-          ? (effectiveSessionOnly
-              ? '模型配置已保存（新填 Key 仅本次内存生效，未写入磁盘，重启失效）'
-              : '模型配置已保存（密钥已写入本机配置，清除前无法授权本机执行）')
+        setMessage(typedCount
+          ? (effectiveMode === 'broker'
+              ? '模型配置已保存（新填 Key 已交由独立低权限服务托管，不返回主程序，重启免重输）'
+              : effectiveMode === 'session'
+                ? '模型配置已保存（新填 Key 仅本次内存生效，未写入磁盘，重启失效）'
+                : '模型配置已保存（密钥已写入本机配置，清除前无法授权本机执行）')
           : '模型配置已保存')
       } catch (error) {
         setErr(error.message)
@@ -543,17 +590,39 @@
     async function clearProviderKey(id, kind) {
       setSaving(true); setErr(''); setMessage('')
       try {
-        const patch = kind === 'session' ? { id, clearSessionKey: true } : { id, clearKey: true }
+        const patch = kind === 'session'
+          ? { id, clearSessionKey: true }
+          : kind === 'broker'
+            ? { id, clearBrokerKey: true }
+            : kind === 'unbind'
+              ? { id, unbindBrokerLocal: true }
+              : { id, clearKey: true }
         const result = await hostCall('/host/settings/model', { providers: [patch] })
         setData(result.model)
         setKeys(prev => ({ ...prev, [id]: '' }))
+        setStagedClears(prev => { const n = { ...prev }; delete n[id]; return n })
         if (refresh) await refresh()
-        setMessage(kind === 'session' ? '已从内存清除本次临时 Key' : '已清除本机保存的 Key')
+        setMessage(
+          kind === 'session'
+            ? '已从内存清除本次临时 Key'
+            : kind === 'broker'
+              ? '已清除独立服务托管的 Key 并解除绑定'
+              : kind === 'unbind'
+                ? '已解除本地托管关联（服务恢复后仍可清理旧记录）'
+                : '已清除本机保存的 Key',
+        )
       } catch (error) {
         setErr(error.message)
       } finally {
         setSaving(false)
       }
+    }
+    function stageClear(id, kind) {
+      setKeys(prev => ({ ...prev, [id]: '' }))
+      setStagedClears(prev => ({ ...prev, [id]: kind }))
+    }
+    function undoStageClear(id) {
+      setStagedClears(prev => { const n = { ...prev }; delete n[id]; return n })
     }
     async function testModel() {
       setTesting(true); setErr(''); setMessage('')
@@ -567,37 +636,50 @@
       }
     }
     return h('div', { className: 'modal-backdrop', onMouseDown: e => { if (e.target === e.currentTarget && !saving) onClose() } },
-      h('div', { className: 'modal', style: { width: '700px' } },
+      h('div', { className: 'modal', style: { width: '720px' } },
         h('h3', null, '设置'),
         h('div', { className: 'msg-role', style: { marginBottom: '8px' } }, '模型配置'),
         hasSavedOnDisk ? h('div', { className: 'errline', style: { marginBottom: '10px' } },
-          '检测到本机已保存密钥，当前无法授权本机执行。如需使用本机执行，请点击对应项「清除已保存 Key」，再改用「仅本次使用」。',
+          '检测到本机已保存密钥，当前无法授权本机执行。如需使用本机执行，请点击对应项「清除已保存 Key」，再改用' + (brokerReady ? '「服务托管」或' : '') + '「仅本次使用」。',
+        ) : null,
+        faultedBrokers.length ? h('div', { className: 'errline', style: { marginBottom: '10px' } },
+          '托管凭据服务异常或绑定不匹配，已故障关闭并拒绝相关调用（绝不退回明文或取回密钥）：' + faultedBrokers.map(i => i.name).join('、'),
         ) : null,
         h('div', { className: 'field', style: { marginBottom: '10px' } },
-          h('div', { className: 'row', style: { alignItems: 'center', gap: '8px' } },
+          h('div', { className: 'row', style: { alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
             h('span', { style: { fontSize: '12px' } }, '新填密钥去向：'),
             h('button', {
               type: 'button',
-              className: 'btn' + (effectiveSessionOnly ? ' btn-primary' : ''),
-              'aria-pressed': effectiveSessionOnly,
+              className: 'btn' + (effectiveMode === 'broker' ? ' btn-primary' : ''),
+              'aria-pressed': effectiveMode === 'broker',
+              disabled: saving || !brokerReady,
+              title: brokerReady ? '由独立低权限凭据服务加密保管并代发，重启免重输且兼容本机执行' : ((data.broker && data.broker.detail) || '独立低权限密钥托管服务未启用'),
+              onClick: () => setKeyMode('broker'),
+            }, '服务托管'),
+            h('button', {
+              type: 'button',
+              className: 'btn' + (effectiveMode === 'session' ? ' btn-primary' : ''),
+              'aria-pressed': effectiveMode === 'session',
               disabled: saving,
-              onClick: () => setSessionOnly(true),
+              onClick: () => setKeyMode('session'),
             }, '仅本次使用'),
             h('button', {
               type: 'button',
-              className: 'btn' + (!effectiveSessionOnly ? ' btn-primary' : ''),
-              'aria-pressed': !effectiveSessionOnly,
+              className: 'btn' + (effectiveMode === 'saved' ? ' btn-primary' : ''),
+              'aria-pressed': effectiveMode === 'saved',
               disabled: saving || localAuthorized,
-              title: localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : '',
-              onClick: () => setSessionOnly(false),
+              title: localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : '旧版磁盘加密保存，与本机执行互斥',
+              onClick: () => setKeyMode('saved'),
             }, '保存到本机'),
           ),
           h('div', { className: 'hint', style: { marginTop: '6px', fontSize: '12px' } },
-            localAuthorized
-              ? '已授权本机执行：禁止将密钥写入磁盘，新填密钥仅保存在主进程内存（绑定供应商与地址，重启失效）。'
-              : effectiveSessionOnly
-                ? '仅本次使用：新填密钥只保存在主进程内存，不写入磁盘，重启失效，保存后可授权本机执行。'
-                : '保存到本机：新填密钥将写入本地配置；注意磁盘存有密钥时无法授权本机执行，解题可切换为「仅本次使用」。',
+            effectiveMode === 'broker'
+              ? '服务托管：密钥交由独立低权限服务加密保管并代发已确认 HTTPS 请求，首次录入后永不返回给主程序或命令进程，重启免重输且兼容本机执行（防泄露：同用户进程无法读取或改投；防滥用：受服务端程序校验与 24h 调用/Token 配额约束）。'
+              : localAuthorized
+                ? '已授权本机执行：禁止将密钥写入磁盘，新填密钥仅保存在主进程内存（绑定供应商与地址，重启失效）。'
+                : effectiveMode === 'session'
+                  ? '仅本次使用：新填密钥只保存在主进程内存，不写入磁盘，重启失效，保存后可授权本机执行。'
+                  : '保存到本机（旧版磁盘模式）：新填密钥将写入本地配置；注意磁盘存有密钥时无法授权本机执行，解题可切换为' + (brokerReady ? '「服务托管」或' : '') + '「仅本次使用」。',
           ),
         ),
         h('div', { className: 'row' },
@@ -621,19 +703,25 @@
           ),
         ),
         ...data.providers.map(item => {
+          const staged = stagedClears[item.id]
           const hasSession = Boolean(item.hasSessionKey || item.keySource === 'session')
           const hasSaved = Boolean(item.hasSavedKey || item.keySource === 'saved')
+          const hasBroker = Boolean(item.hasBrokerKey || item.brokerManaged || item.brokerOrphaned)
           return h('div', { key: item.id, className: 'field' },
             h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
               h('span', null, item.name + ' API Key' + sourceLabel(item)),
               h('span', { style: { display: 'inline-flex', gap: '6px' } },
-                hasSession ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'session') }, '清除本次 Key') : null,
-                hasSaved ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'saved') }, '清除已保存 Key') : null,
+                staged ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => undoStageClear(item.id) }, '撤销') : null,
+                !staged && hasSession ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'session') }, '清除本次 Key') : null,
+                !staged && hasBroker && brokerReady ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => stageClear(item.id, 'broker') }, '清除托管 Key') : null,
+                !staged && item.brokerManaged && !brokerReady ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => stageClear(item.id, 'unbind') }, '仅本地解绑') : null,
+                !staged && hasSaved ? h('button', { type: 'button', className: 'btn btn-sm', disabled: saving, onClick: () => clearProviderKey(item.id, 'saved') }, '清除已保存 Key') : null,
               ),
             ),
             h('input', {
               type: 'password',
               value: keys[item.id] || '',
+              disabled: Boolean(staged) || saving,
               onChange: e => setKeys(prev => ({ ...prev, [item.id]: e.target.value })),
               placeholder: inputPlaceholder(item),
               autoComplete: 'new-password',
@@ -652,7 +740,6 @@
       ),
     )
   }
-
   // ---------------------------------------------------------------------- root
   try {
     // Start in CTF mode so the original sidebar registers itself.

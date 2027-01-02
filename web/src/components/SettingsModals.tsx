@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, RefreshCw, Cpu, ExternalLink, HardDrive, KeyRound, Moon, Sun, Terminal, Zap } from 'lucide-react'
+import { Check, RefreshCw, Cpu, ExternalLink, HardDrive, KeyRound, Moon, ShieldCheck, Sun, Terminal, Zap } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { useApp } from '../store/AppStore'
 import type { ModelSettings, ProviderInfo, Theme } from '../types'
@@ -12,6 +12,8 @@ type Catalog = {
   replace?: boolean
   error?: string
 }
+
+type KeyMode = 'broker' | 'session' | 'saved'
 
 function catalogIds(catalog?: Catalog) {
   return new Set([...(catalog?.available ?? []), ...(catalog?.manual ?? [])])
@@ -84,6 +86,14 @@ function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd, onRe
   )
 }
 
+function describeBrokerIssue(issue?: string): string {
+  if (!issue) return ''
+  if (issue === 'broker_url_mismatch') return '本地配置地址与托管服务绑定地址不一致，已拒绝代发以防改投泄露'
+  if (issue === 'broker_key_missing') return '托管服务中未找到对应密钥，请重新录入或解除本地关联'
+  if (issue === 'broker_client_forbidden' || issue === 'broker_client_untampered_required') return '托管服务拒绝了当前客户端进程身份或启动参数'
+  return '独立密钥托管服务当前不可用或未通过身份校验，已故障关闭（不会退回明文）'
+}
+
 export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const { refreshSettings, refreshAll, refreshSandboxStatus, sandboxStatus, notify } = useApp()
   const [data, setData] = useState<ModelSettings | null>(null)
@@ -92,9 +102,11 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   const [modelId, setModelId] = useState('')
   const [limits, setLimits] = useState<ModelSettings['limits'] | null>(null)
   const [keys, setKeys] = useState<Record<string, string>>({})
-  const [keyMode, setKeyMode] = useState<'session' | 'saved'>('saved')
+  const [keyMode, setKeyMode] = useState<KeyMode>('saved')
   const [baseURLs, setBaseURLs] = useState<Record<string, string>>({})
   const [clearKeys, setClearKeys] = useState<Set<string>>(new Set())
+  const [clearBrokerKeys, setClearBrokerKeys] = useState<Set<string>>(new Set())
+  const [unbindBrokerLocal, setUnbindBrokerLocal] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
   const [fetching, setFetching] = useState('')
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
@@ -112,16 +124,27 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       setProviderId(result.model.default.provider)
       setModelId(result.model.default.model)
       setBaseURLs(Object.fromEntries(result.model.providers.map(provider => [provider.id, provider.baseURL])))
-      if (result.model.localAuthorized) setKeyMode('session')
+      const brokerReady = Boolean(result.model.broker?.available && result.model.broker?.isolationVerified)
+      if (brokerReady) setKeyMode('broker')
+      else if (result.model.localAuthorized) setKeyMode('session')
+      else setKeyMode('saved')
     }).catch(failure => { if (!cancelled) setError(errorMessage(failure)) }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
 
   const localAuthorized = Boolean(data?.localAuthorized || sandboxStatus?.localAuthorized)
-  const effectiveKeyMode: 'session' | 'saved' = localAuthorized ? 'session' : keyMode
+  const brokerReady = Boolean(data?.broker?.available && data?.broker?.isolationVerified)
+  const effectiveKeyMode: KeyMode = keyMode === 'broker'
+    ? (brokerReady ? 'broker' : (localAuthorized ? 'session' : 'saved'))
+    : (localAuthorized && keyMode === 'saved' ? 'session' : keyMode)
+
   const savedKeyProviders = useMemo(
     () => data?.providers.filter(item => (item.hasSavedKey || item.keySource === 'saved') && !clearKeys.has(item.id)) || [],
     [data, clearKeys],
+  )
+  const faultedBrokerProviders = useMemo(
+    () => data?.providers.filter(item => item.brokerManaged && item.brokerIssue && !clearBrokerKeys.has(item.id) && !unbindBrokerLocal.has(item.id)) || [],
+    [data, clearBrokerKeys, unbindBrokerLocal],
   )
   const hasPendingTypedKeys = Object.values(keys).some(value => Boolean(value.trim()))
   const provider = useMemo(() => data?.providers.find(item => item.id === providerId) || data?.providers[0], [data, providerId])
@@ -130,7 +153,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     providerId !== data?.default.provider || modelId !== data?.default.model
     || (limits !== null && JSON.stringify(limits) !== JSON.stringify(data?.limits))
     || data?.providers.some(item => catalogs[item.id]?.replace || mergeModels(item, catalogs[item.id]).length > item.models.length)
-    || hasPendingTypedKeys || clearKeys.size > 0
+    || hasPendingTypedKeys || clearKeys.size > 0 || clearBrokerKeys.size > 0 || unbindBrokerLocal.size > 0
     || Object.entries(baseURLs).some(([id, value]) => value !== data?.providers.find(item => item.id === id)?.baseURL)
   )
 
@@ -174,11 +197,21 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     if (!baseURL) return showError('请填写 Base URL')
     if (changed && !apiKey) return showError('地址已更改，请为新地址重新填写 API Key')
     if (changed && !window.confirm(`确认向以下地址发送刚填写的 API Key 以获取模型？\n${baseURL}\n此操作不会保存配置。`)) return
+    const useBroker = Boolean(
+      (apiKey && effectiveKeyMode === 'broker')
+      || (!apiKey && item.brokerManaged && !item.hasSessionKey),
+    )
     setFetching(item.id)
     setTestResult(null)
     setMessage('')
     try {
-      const result = await api.discoverModels({ provider: item.id, baseURL, apiKey, confirmPreviousBaseURL: item.baseURL })
+      const result = await api.discoverModels({
+        provider: item.id,
+        baseURL,
+        apiKey,
+        confirmPreviousBaseURL: item.baseURL,
+        ...(useBroker ? { useBroker: true } : {}),
+      })
       const next = { available: result.ids, manual: previous?.manual, partial: result.partial }
       if (providerId === item.id && !catalogIds(next).has(modelId)
         && ((changed && !result.partial) || !item.models.some(model => model.id === modelId))) {
@@ -220,7 +253,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       return
     }
     if (!providerId || !modelId) { setError('请选择默认供应商和模型'); return }
-    if (data.providers.some(item => clearKeys.has(item.id) && keys[item.id]?.trim())) {
+    if (data.providers.some(item => (clearKeys.has(item.id) || clearBrokerKeys.has(item.id) || unbindBrokerLocal.has(item.id)) && keys[item.id]?.trim())) {
       setError('不能同时填写并清除同一个供应商的 Key')
       return
     }
@@ -228,8 +261,11 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setError('')
     setMessage('')
     try {
+      const usedBrokerKey = hasPendingTypedKeys && effectiveKeyMode === 'broker'
       const usedSessionKey = hasPendingTypedKeys && effectiveKeyMode === 'session'
       const hadClearDiskKey = clearKeys.size > 0
+      const hadClearBrokerKey = clearBrokerKeys.size > 0
+      const hadLocalUnbind = unbindBrokerLocal.size > 0
       const payload = {
         providers: data.providers.map(item => {
           const typedKey = keys[item.id]?.trim()
@@ -238,8 +274,16 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
             baseURL: baseURLs[item.id]?.trim() || item.baseURL,
             confirmPreviousBaseURL: item.baseURL,
             ...(catalogIds(catalogs[item.id]).size ? { models: mergeModels(item, catalogs[item.id]) } : {}),
-            ...(typedKey ? (effectiveKeyMode === 'session' ? { sessionKey: typedKey } : { apiKey: typedKey }) : {}),
+            ...(typedKey
+              ? (effectiveKeyMode === 'broker'
+                  ? { brokerKey: typedKey }
+                  : effectiveKeyMode === 'session'
+                    ? { sessionKey: typedKey }
+                    : { apiKey: typedKey })
+              : {}),
             ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
+            ...(clearBrokerKeys.has(item.id) ? { clearBrokerKey: true } : {}),
+            ...(unbindBrokerLocal.has(item.id) ? { unbindBrokerLocal: true } : {}),
           }
         }),
         default: { provider: providerId, model: modelId },
@@ -248,7 +292,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       const changed = payload.providers.filter(item => item.baseURL !== item.confirmPreviousBaseURL)
       if (changed.length) {
         const changes = changed.map(item => item.id + '  ' + item.confirmPreviousBaseURL + ' → ' + item.baseURL).join('\n')
-        if (!window.confirm('确认更改模型服务地址？\n' + changes + '\n旧密钥（含本次临时密钥）和环境变量绑定将移除。新填写的密钥及题目内容会发送到新地址。')) return
+        if (!window.confirm('确认更改模型服务地址？\n' + changes + '\n旧密钥（含服务托管密钥、本次临时密钥及磁盘密钥）和环境变量绑定将解除。新填写的密钥及题目内容会发送到新地址。')) return
       }
       const result = await api.saveModelSettings(payload)
       setData(result.model)
@@ -258,7 +302,15 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
         result.model.savedCredentialsPresent
         || result.model.providers.some(item => item.hasSavedKey || item.keySource === 'saved'),
       )
-      if (usedSessionKey) {
+      if (usedBrokerKey) {
+        setMessage(
+          stillBlockedByDiskKey
+            ? '模型配置已保存，之后的会话将使用新的默认模型。密钥已交由独立服务加密托管，但本地 providers.json 仍存旧版已保存密钥；清除旧版磁盘密钥后才可授权本机执行。'
+            : result.model.localAuthorized
+              ? '模型配置已保存，之后的会话将使用新的默认模型。密钥已交由独立低权限服务加密托管（不返回主程序，重启应用免重输），可直接测试连接或开始解题。'
+              : '模型配置已保存，之后的会话将使用新的默认模型。密钥已交由独立低权限服务加密托管（重启应用免重输）；下一步可在顶部点击「确认风险并允许本地执行」。',
+        )
+      } else if (usedSessionKey) {
         setMessage(
           stillBlockedByDiskKey
             ? '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 已在主进程内存生效，但本地磁盘仍存在已保存密钥；清除磁盘密钥后才可授权本机执行。'
@@ -266,12 +318,23 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               ? '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 仅在主进程内存生效（未写入磁盘，重启失效），可直接测试连接或开始解题。'
               : '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 仅在主进程内存生效（未写入磁盘，重启失效）；下一步请在顶部点击「确认风险并允许本地执行」。',
         )
+      } else if (hadClearBrokerKey) {
+        setMessage('模型配置已保存，之后的会话将使用新的默认模型。独立托管服务中的密钥已清除并解除绑定。')
+      } else if (hadLocalUnbind) {
+        setMessage('模型配置已保存，已解除本地托管关联。注意：托管服务离线期间未能销毁服务端记录（原密钥仍锁定在旧地址），服务恢复后可在模型设置中彻底清除。')
       } else if (hadClearDiskKey && !stillBlockedByDiskKey && !result.model.localAuthorized) {
-        setMessage('模型配置已保存，之后的会话将使用新的默认模型。已清除本地保存的密钥，下一步可选择「仅本次使用」填写临时 Key，或在顶部授权本机执行。')
+        setMessage('模型配置已保存，之后的会话将使用新的默认模型。已清除本地旧版保存的密钥，下一步可使用「服务托管」或「仅本次使用」，并在顶部授权本机执行。')
       } else {
         setMessage('模型配置已保存，之后的会话将使用新的默认模型。')
       }
-      notify('success', usedSessionKey ? '模型配置已保存（临时 Key 仅本次生效）' : '模型配置已保存')
+      notify(
+        'success',
+        usedBrokerKey
+          ? '模型配置已保存（密钥已交由独立服务托管）'
+          : usedSessionKey
+            ? '模型配置已保存（临时 Key 仅本次生效）'
+            : '模型配置已保存',
+      )
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -285,8 +348,15 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setKeys({})
     setCatalogs({})
     setClearKeys(new Set())
+    setClearBrokerKeys(new Set())
+    setUnbindBrokerLocal(new Set())
     setBaseURLs(Object.fromEntries(next.providers.map(item => [item.id, item.baseURL])))
-    if (next.localAuthorized) setKeyMode('session')
+    const nextBrokerReady = Boolean(next.broker?.available && next.broker?.isolationVerified)
+    if (keyMode === 'broker' && !nextBrokerReady) {
+      setKeyMode(next.localAuthorized ? 'session' : 'saved')
+    } else if (next.localAuthorized && keyMode === 'saved') {
+      setKeyMode(nextBrokerReady ? 'broker' : 'session')
+    }
   }
 
   async function test() {
@@ -309,7 +379,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title="模型设置"
-      description="支持「仅本次使用」临时密钥（仅存主进程内存，兼容本机执行）与「保存到本机」（系统加密，与本机执行互斥）。"
+      description="清晰区分「服务托管」（独立低权限服务保管并代发，重启免重输且兼容本机执行）、「仅本次使用」（主进程内存，重启失效）与「保存到本机」（旧版磁盘加密，与本机执行互斥）。"
       size="lg"
       onClose={onClose}
       dismissible={!busy}
@@ -333,11 +403,16 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           {testResult ? <Alert kind={testResult.ok ? 'success' : 'error'}>{testResult.text}</Alert> : null}
           {savedKeyProviders.length > 0 ? (
             <Alert kind="warning">
-              检测到本地已保存密钥（{savedKeyProviders.map(item => item.name).join('、')}）。应用不会自动删除或迁移既有密钥，当前无法授权本机执行。下一步：如需使用本机执行，请先点击对应卡片的「清除」并保存配置，再改用「仅本次使用」填写临时 Key，随后前往顶部横幅确认授权。
+              检测到本地已保存旧版密钥（{savedKeyProviders.map(item => item.name).join('、')}）。应用不会自动删除或迁移既有密钥（也不静默解密），当前无法授权本机执行。下一步：如需使用本机执行，请先点击对应卡片的「清除」并保存配置，再改用{brokerReady ? '「服务托管」或' : ''}「仅本次使用」录入密钥，随后前往顶部横幅确认授权。
             </Alert>
           ) : data.savedCredentialsPresent ? (
             <Alert kind="warning">
-              检测到 providers.json 仍含有密钥或无法安全读取，当前无法授权本机执行。请检查本地数据目录中的配置文件。
+              检测到 providers.json 仍含有旧版密钥或无法安全读取，当前无法授权本机执行。请检查本地数据目录中的配置文件。
+            </Alert>
+          ) : null}
+          {faultedBrokerProviders.length > 0 ? (
+            <Alert kind="error">
+              托管凭据故障关闭（{faultedBrokerProviders.map(item => `${item.name}：${describeBrokerIssue(item.brokerIssue)}`).join('；')}）。应用不会退回明文或把托管密钥取回普通用户进程；请先恢复独立托管服务，或临时改用「仅本次使用」。
             </Alert>
           ) : null}
           <div className="form-grid two">
@@ -358,14 +433,28 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
             <div className="key-mode-copy">
               <strong>新填写密钥的生效方式</strong>
               <small>
-                {localAuthorized
-                  ? '当前已授权本机执行：本次运行禁止将密钥写入磁盘，新填写的 API Key 仅保存在主进程内存中（绑定供应商与地址，重启失效）。'
-                  : effectiveKeyMode === 'session'
-                    ? '仅保存在主进程内存中，绑定当前供应商与地址，不写入任何本地文件，重启应用后失效；保存后可授权本机执行。'
-                    : '写入本地配置文件（桌面端使用系统加密）；注意：磁盘存有密钥时无法授权本机执行，解题建议切换为「仅本次使用」。'}
+                {effectiveKeyMode === 'broker'
+                  ? '独立低权限凭据服务加密保管并代发限定 HTTPS 模型请求，首次录入后永不返回给界面、主程序、Agent 或命令进程；应用重启后免重输，且兼容每次启动的本机执行授权。'
+                  : localAuthorized
+                    ? (brokerReady
+                        ? '当前已授权本机执行且选择「仅本次使用」：密钥仅保存在主进程内存中（重启失效）；如需重启免重输可切换为「服务托管」。'
+                        : '当前已授权本机执行（独立托管服务未启用）：本次运行禁止将密钥写入磁盘，新填写的 API Key 仅保存在主进程内存中（绑定供应商与地址，重启失效）。')
+                    : effectiveKeyMode === 'session'
+                      ? '仅保存在主进程内存中，绑定当前供应商与地址，不写入任何本地文件，重启应用后失效；保存后可授权本机执行。'
+                      : '旧版磁盘保存模式（桌面端使用当前用户凭据加密写入 providers.json）；注意：磁盘存有密钥时无法授权本机执行，解题建议切换为' + (brokerReady ? '「服务托管」或「仅本次使用」。' : '「仅本次使用」。')}
               </small>
             </div>
             <div className="segmented" role="group" aria-label="密钥生效方式">
+              <button
+                type="button"
+                aria-pressed={effectiveKeyMode === 'broker'}
+                className={effectiveKeyMode === 'broker' ? 'active' : ''}
+                disabled={busy || !brokerReady}
+                title={brokerReady ? '独立低权限服务加密保管并代发请求，重启免重输且兼容本机执行' : (data.broker?.detail || '独立低权限密钥托管服务未启用或未通过校验，已保持安全默认')}
+                onClick={() => setKeyMode('broker')}
+              >
+                <span>服务托管</span>
+              </button>
               <button
                 type="button"
                 aria-pressed={effectiveKeyMode === 'session'}
@@ -380,16 +469,32 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                 aria-pressed={effectiveKeyMode === 'saved'}
                 className={effectiveKeyMode === 'saved' ? 'active' : ''}
                 disabled={busy || localAuthorized}
-                title={localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : undefined}
+                title={localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : '旧版磁盘加密保存，与本机执行互斥'}
                 onClick={() => setKeyMode('saved')}
               >
                 <span>保存到本机</span>
               </button>
             </div>
           </div>
+          {brokerReady && data.broker ? (
+            <Alert kind="info">
+              <strong><ShieldCheck size={14} style={{ verticalAlign: '-2px', marginRight: '4px' }} />独立密钥托管服务已就绪</strong>
+              {data.broker.quota && data.broker.usage
+                ? `（24 小时代发 ${data.broker.usage.calls24h}/${data.broker.quota.maxRequestsPerDay} 次 · Token ${data.broker.usage.tokens24h}/${data.broker.quota.maxTokensPerDay} · 单次上限 ${data.broker.quota.maxTokensPerRequest}）`
+                : ''}
+              。防泄露边界：同用户进程无法读取密钥明文或改投到其他地址；防滥用边界：服务端通过客户端程序校验与速率/配额上限防止无限盗刷，但同会话进程仍可能在配额内消耗原绑定地址额度，建议同时在供应商后台限制 Key 额度。
+            </Alert>
+          ) : null}
           {!localAuthorized && hasPendingTypedKeys && effectiveKeyMode === 'saved' ? (
-            <Alert kind="warning" action={<Button size="sm" variant="secondary" disabled={busy} onClick={() => setKeyMode('session')}>改为仅本次使用</Button>}>
-              当前选择「保存到本机」：密钥写入磁盘后将无法授权本机执行。若准备在本机运行解题任务，请切换为「仅本次使用」。
+            <Alert
+              kind="warning"
+              action={(
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => setKeyMode(brokerReady ? 'broker' : 'session')}>
+                  {brokerReady ? '改为服务托管' : '改为仅本次使用'}
+                </Button>
+              )}
+            >
+              当前选择「保存到本机」：密钥写入磁盘后将无法授权本机执行。若准备在本机运行解题任务，请切换为{brokerReady ? '「服务托管」或' : ''}「仅本次使用」。
             </Alert>
           ) : null}
 
@@ -411,10 +516,21 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               const changed = baseURLs[item.id]?.trim() !== item.baseURL
               const hasSavedKey = Boolean(item.hasSavedKey || item.keySource === 'saved')
               const hasSessionKey = Boolean(item.hasSessionKey || item.keySource === 'session')
-              const configuredSaved = hasSavedKey && !clearKeys.has(item.id) && !changed
+              const isBrokerManaged = Boolean(item.brokerManaged)
+              const hasHealthyBrokerKey = Boolean(item.hasBrokerKey)
+              const pendingClearDisk = clearKeys.has(item.id)
+              const pendingClearBroker = clearBrokerKeys.has(item.id)
+              const pendingUnbindLocal = unbindBrokerLocal.has(item.id)
+              const anyPendingClear = pendingClearDisk || pendingClearBroker || pendingUnbindLocal
+
+              const configuredSaved = hasSavedKey && !pendingClearDisk && !changed
               const configuredSession = hasSessionKey && !changed
-              const configuredEnv = item.keySource === 'environment' && !changed
-              const configured = configuredSaved || configuredSession || configuredEnv
+              const configuredBroker = hasHealthyBrokerKey && !pendingClearBroker && !pendingUnbindLocal && !changed
+              const configuredEnv = !isBrokerManaged && item.keySource === 'environment' && !changed
+              const configured = configuredBroker || configuredSession || configuredSaved || configuredEnv
+              const brokerFaulted = isBrokerManaged && !hasHealthyBrokerKey && !pendingClearBroker && !pendingUnbindLocal && !changed
+              const brokerOrphaned = Boolean(item.brokerOrphaned && !pendingClearBroker && !changed)
+
               return (
                 <div className={`provider-card ${item.id === providerId ? 'active' : ''}`} key={item.id}>
                   <div className="provider-head">
@@ -424,26 +540,42 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                         <strong>{item.name}</strong>
                         <span className={`provider-status ${configured ? 'ready' : ''}`}>
                           {keys[item.id]?.trim()
-                            ? (effectiveKeyMode === 'session' ? '已填写 · 仅本次使用' : '已填写，待保存')
-                            : clearKeys.has(item.id)
-                              ? '保存后清除'
-                              : configuredSession && configuredSaved
-                                ? <><Check size={12} /> 仅本次使用（磁盘仍存旧 Key）</>
-                                : configuredSession
-                                  ? <><Check size={12} /> 仅本次使用（内存生效）</>
-                                  : configuredSaved
-                                    ? <><Check size={12} /> 已保存 Key</>
-                                    : configuredEnv
-                                      ? <><Check size={12} /> 环境变量提供</>
-                                      : '尚未配置 Key'}
+                            ? (effectiveKeyMode === 'broker'
+                                ? '已填写 · 服务托管'
+                                : effectiveKeyMode === 'session'
+                                  ? '已填写 · 仅本次使用'
+                                  : '已填写，待保存')
+                            : pendingClearBroker
+                              ? '保存后清除托管 Key'
+                              : pendingUnbindLocal
+                                ? '保存后仅解除本地关联'
+                                : pendingClearDisk
+                                  ? '保存后清除'
+                                  : configuredBroker && configuredSaved
+                                    ? <><Check size={12} /> 服务托管（磁盘仍存旧版已保存 Key）</>
+                                    : configuredBroker
+                                      ? <><Check size={12} /> 服务托管（重启免重输）</>
+                                      : brokerFaulted
+                                        ? (item.brokerIssue === 'broker_url_mismatch' ? '服务托管地址不匹配 · 已拒绝调用' : '服务托管不可用 · 已拒绝调用')
+                                        : configuredSession && configuredSaved
+                                          ? <><Check size={12} /> 仅本次使用（磁盘仍存旧 Key）</>
+                                          : configuredSession
+                                            ? <><Check size={12} /> 仅本次使用（内存生效）</>
+                                            : configuredSaved
+                                              ? <><Check size={12} /> 已保存 Key（旧版磁盘）</>
+                                              : configuredEnv
+                                                ? <><Check size={12} /> 环境变量提供</>
+                                                : brokerOrphaned
+                                                  ? '尚未关联（托管服务仍存旧 Key，可清除）'
+                                                  : '尚未配置 Key'}
                         </span>
                       </div>
                     </div>
                     <Button size="sm" icon={<RefreshCw size={13} />} loading={fetching === item.id}
-                      disabled={busy || testing || clearKeys.has(item.id)} onClick={() => fetchCatalog(item)}>获取模型</Button>
+                      disabled={busy || testing || anyPendingClear} onClick={() => fetchCatalog(item)}>获取模型</Button>
                   </div>
                   <div className="form-grid two">
-                    <Field label="API Key" hint={!changed && item.apiKeyEnv ? `也可以设置环境变量 ${item.apiKeyEnv}` : undefined}>
+                    <Field label="API Key" hint={!changed && !isBrokerManaged && item.apiKeyEnv ? `也可以设置环境变量 ${item.apiKeyEnv}` : (configuredBroker && item.brokerBoundURL ? `已锁定托管地址 ${item.brokerBoundURL}` : undefined)}>
                       <div className="input-row">
                         <TextInput
                           type="password"
@@ -452,22 +584,36 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                             const value = event.target.value
                             resetCatalog(item)
                             setKeys(previous => ({ ...previous, [item.id]: value }))
-                            if (value) setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })
+                            if (value) {
+                              setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })
+                              setClearBrokerKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })
+                              setUnbindBrokerLocal(previous => { const next = new Set(previous); next.delete(item.id); return next })
+                            }
                           }}
                           placeholder={
-                            clearKeys.has(item.id)
-                              ? '保存后将清除已存 Key'
-                              : configuredSession
-                                ? '本次运行已在内存生效，留空保持不变'
-                                : configured
-                                  ? '已配置，留空保持不变'
-                                  : effectiveKeyMode === 'session'
-                                    ? '输入临时 API Key（仅存内存）'
-                                    : '输入 API Key'
+                            pendingClearBroker
+                              ? '保存后将清除独立服务中的托管 Key'
+                              : pendingUnbindLocal
+                                ? '保存后将解除本地托管关联'
+                                : pendingClearDisk
+                                  ? '保存后将清除已存 Key'
+                                  : configuredBroker
+                                    ? '已由独立服务加密托管，留空保持不变'
+                                    : brokerFaulted
+                                      ? '托管服务异常已拒绝调用，请恢复服务或改用仅本次使用'
+                                      : configuredSession
+                                        ? '本次运行已在内存生效，留空保持不变'
+                                        : configured
+                                          ? '已配置，留空保持不变'
+                                          : effectiveKeyMode === 'broker'
+                                            ? '输入 API Key（交由独立服务托管，免重输）'
+                                            : effectiveKeyMode === 'session'
+                                              ? '输入临时 API Key（仅存内存）'
+                                              : '输入 API Key'
                           }
                           autoComplete="off"
                           spellCheck={false}
-                          disabled={busy || clearKeys.has(item.id)}
+                          disabled={busy || anyPendingClear}
                         />
                         {configuredSession ? (
                           <Button
@@ -479,6 +625,39 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                           >
                             清除本次 Key
                           </Button>
+                        ) : null}
+                        {(configuredBroker || brokerFaulted || brokerOrphaned) && brokerReady ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<KeyRound size={14} />}
+                            disabled={busy}
+                            onClick={() => {
+                              resetCatalog(item)
+                              setClearBrokerKeys(previous => new Set(previous).add(item.id))
+                              setKeys(previous => ({ ...previous, [item.id]: '' }))
+                            }}
+                          >
+                            清除托管 Key
+                          </Button>
+                        ) : brokerFaulted && !brokerReady ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<KeyRound size={14} />}
+                            disabled={busy}
+                            onClick={() => {
+                              resetCatalog(item)
+                              setUnbindBrokerLocal(previous => new Set(previous).add(item.id))
+                              setKeys(previous => ({ ...previous, [item.id]: '' }))
+                            }}
+                          >
+                            仅本地解绑
+                          </Button>
+                        ) : pendingClearBroker ? (
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setClearBrokerKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })}>撤销</Button>
+                        ) : pendingUnbindLocal ? (
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setUnbindBrokerLocal(previous => { const next = new Set(previous); next.delete(item.id); return next })}>撤销</Button>
                         ) : null}
                         {configuredSaved ? (
                           <Button
@@ -492,14 +671,14 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                               setKeys(previous => ({ ...previous, [item.id]: '' }))
                             }}
                           >
-                            {configuredSession ? '清除磁盘 Key' : '清除'}
+                            {configuredSession || configuredBroker ? '清除磁盘 Key' : '清除'}
                           </Button>
-                        ) : clearKeys.has(item.id) ? (
+                        ) : pendingClearDisk ? (
                           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })}>撤销</Button>
                         ) : null}
                       </div>
                     </Field>
-                    <Field label="Base URL" hint="使用 HTTPS，仅本机回环地址允许 HTTP。">
+                    <Field label="Base URL" hint={effectiveKeyMode === 'broker' && data.broker?.httpsOnly !== false ? '服务托管要求使用已确认的 HTTPS 地址。' : '使用 HTTPS，仅本机回环地址允许 HTTP。'}>
                       <TextInput
                         placeholder="https://example.com/v1"
                         value={baseURLs[item.id] || ''}
@@ -536,7 +715,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               )
             })}
           </div>
-          <Alert kind="info">获取模型只读取供应商列表。保存后可测试所选模型的对话权限。更换地址会解除原密钥（含本次临时密钥）绑定。</Alert>
+          <Alert kind="info">获取模型只读取供应商列表。保存后可测试所选模型的对话权限。更换地址会解除原密钥（含服务托管密钥、本次临时密钥及旧版磁盘密钥）绑定。</Alert>
         </div>
       )}
     </Modal>

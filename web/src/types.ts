@@ -282,15 +282,47 @@ export interface SandboxStatus {
   reason?: string
 }
 
+export interface BrokerQuotaInfo {
+  maxConcurrentRequests: number
+  maxRequestsPerMinute: number
+  maxRequestsPerDay: number
+  maxTokensPerRequest: number
+  maxTokensPerDay: number
+}
+
+export interface BrokerUsageInfo {
+  activeRequests: number
+  callsLastMinute: number
+  calls24h: number
+  tokens24h: number
+}
+
+export interface BrokerInfo {
+  supported: boolean
+  available: boolean
+  isolationVerified: boolean
+  reason: string
+  detail: string
+  serviceAccount: string
+  httpsOnly: boolean
+  quota: BrokerQuotaInfo | null
+  usage: BrokerUsageInfo | null
+}
+
 export interface ProviderInfo {
   id: string
   name: string
   baseURL: string
   apiKeyEnv?: string
-  keySource?: 'session' | 'saved' | 'environment' | 'none'
+  keySource?: 'broker' | 'session' | 'saved' | 'environment' | 'none'
   hasKey: boolean
   hasSavedKey?: boolean
   hasSessionKey?: boolean
+  brokerManaged?: boolean
+  hasBrokerKey?: boolean
+  brokerIssue?: string
+  brokerBoundURL?: string
+  brokerOrphaned?: boolean
   models: Array<{ id: string; name: string }>
 }
 
@@ -299,6 +331,7 @@ export interface ModelSettings {
   default: ModelSelection
   localAuthorized?: boolean
   savedCredentialsPresent?: boolean
+  broker?: BrokerInfo
   providers: ProviderInfo[]
 }
 

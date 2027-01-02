@@ -36,7 +36,7 @@ export function LocalExecutionBanner({ onOpenModelSettings }: { onOpenModelSetti
               ) : '　命令可读写当前用户的文件并访问网络。本次运行已授权，仅处理可信题目。'
             ) : savedCredentialsBlocking ? (
               <>
-                　检测到本地已保存 API Key，当前无法授权本机执行。请先在模型设置中清除已保存的 Key，改用「仅本次使用」临时配置或环境变量后再授权。
+                　检测到本地已保存 API Key（旧版磁盘模式），当前无法授权本机执行。请先在模型设置中清除已保存的 Key，改用「服务托管」或「仅本次使用」配置后再授权。
                 {onOpenModelSettings ? <Button size="sm" variant="secondary" onClick={onOpenModelSettings}>前往模型设置</Button> : null}
                 <Button size="sm" onClick={() => { void authorize() }}>确认风险并允许本地执行</Button>
               </>
