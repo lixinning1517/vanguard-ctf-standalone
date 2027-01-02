@@ -24,6 +24,13 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 # 1. Electron runtime, renamed to CUSTCTF.exe with the university emblem icon when rcedit is available.
 $electronDist = Join-Path $root 'node_modules\electron\dist'
 if (!(Test-Path (Join-Path $electronDist 'electron.exe'))) {
+    $installScript = Join-Path $root 'node_modules\electron\install.js'
+    if (Test-Path -LiteralPath $installScript) {
+        Write-Output 'Downloading Electron Windows runtime...'
+        & node $installScript
+    }
+}
+if (!(Test-Path (Join-Path $electronDist 'electron.exe'))) {
     throw 'Electron binary is missing. Run: node node_modules\electron\install.js (set ELECTRON_MIRROR if needed)'
 }
 Copy-Item -Path (Join-Path $electronDist '*') -Destination $out -Recurse -Force

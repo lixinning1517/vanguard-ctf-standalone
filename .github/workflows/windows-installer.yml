@@ -30,8 +30,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install locked dependencies
-        run: npm ci
+      - name: Install locked dependencies and Electron binary
+        run: |
+          npm ci
+          node node_modules/electron/install.js
 
       - name: Typecheck web UI
         run: npm run typecheck:web
@@ -85,48 +87,61 @@ jobs:
           }
 
       - name: Build portable folder and CUST-CTF-Setup-0.5.1.exe
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
+          try {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
+            if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 exited with code $LASTEXITCODE" }
+          } catch {
+            $msg = ($_.Exception.Message -replace '[\r\n]+', ' | ')
+            Write-Host "::error title=BuildInstallerFailed::$msg"
+            throw
+          }
 
       - name: Capture installer UI preview and verify silent installation + Electron E2E
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = Resolve-Path 'dist\CUST-CTF-Setup-0.5.1.exe'
-          & $setup "/PREVIEW=$PWD\dist\installer-ui-preview.png"
-          if (!(Test-Path -LiteralPath 'dist\installer-ui-preview.png')) {
-            throw 'installer-ui-preview.png was not generated'
-          }
+          try {
+            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.1.exe').Path
+            $pProc = Start-Process -FilePath $setup -ArgumentList @("/PREVIEW=$PWD\dist\installer-ui-preview.png") -Wait -PassThru
+            if ($pProc.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'dist\installer-ui-preview.png')) {
+              throw "installer-ui-preview.png generation failed (exit $($pProc.ExitCode))"
+            }
 
-          $parentDir = Join-Path $env:RUNNER_TEMP ('cust-install-test-' + [Guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
-          Set-Content -LiteralPath (Join-Path $parentDir 'user-keep.txt') -Value 'must-remain' -Encoding UTF8
+            $parentDir = Join-Path $env:RUNNER_TEMP ('cust-install-test-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+            Set-Content -LiteralPath (Join-Path $parentDir 'user-keep.txt') -Value 'must-remain' -Encoding UTF8
 
-          $proc = Start-Process -FilePath $setup -ArgumentList @('/S', "/DIR=$parentDir", '/NOSHORTCUT') -Wait -PassThru
-          if ($proc.ExitCode -ne 0) { throw "Silent installer exited with $($proc.ExitCode)" }
+            $proc = Start-Process -FilePath $setup -ArgumentList @('/S', "/DIR=$parentDir", '/NOSHORTCUT') -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "Silent installer exited with $($proc.ExitCode)" }
 
-          if (!(Test-Path -LiteralPath (Join-Path $parentDir 'user-keep.txt'))) {
-            throw 'User file in parent directory was unexpectedly touched'
-          }
-          $installedExe = Join-Path $parentDir 'CUSTCTF\CUSTCTF.exe'
-          if (!(Test-Path -LiteralPath $installedExe)) {
-            throw "Installed CUSTCTF.exe missing at $installedExe"
-          }
-          if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\vanguard-rootfs.tar.gz'))) {
-            throw 'Installed bundled rootfs missing'
-          }
-          if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\python\python.exe'))) {
-            throw 'Installed bundled python.exe missing'
-          }
+            if (!(Test-Path -LiteralPath (Join-Path $parentDir 'user-keep.txt'))) {
+              throw 'User file in parent directory was unexpectedly touched'
+            }
+            $installedExe = Join-Path $parentDir 'CUSTCTF\CUSTCTF.exe'
+            if (!(Test-Path -LiteralPath $installedExe)) {
+              throw "Installed CUSTCTF.exe missing at $installedExe"
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\vanguard-rootfs.tar.gz'))) {
+              throw 'Installed bundled rootfs missing'
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $parentDir 'CUSTCTF\resources\app\runtime\python\python.exe'))) {
+              throw 'Installed bundled python.exe missing'
+            }
 
-          $env:VANGUARD_ELECTRON_EXE = $installedExe
-          $env:VANGUARD_SANDBOX = 'local'
-          node host\mock\electron-v2-smoke.mjs "$PWD\dist\windows-installed-electron.png"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed CUSTCTF.exe Electron smoke test failed' }
+            $env:VANGUARD_ELECTRON_EXE = $installedExe
+            $env:VANGUARD_SANDBOX = 'local'
+            & node host\mock\electron-v2-smoke.mjs "$PWD\dist\windows-installed-electron.png"
+            if ($LASTEXITCODE -ne 0) { throw "Installed CUSTCTF.exe Electron smoke test failed ($LASTEXITCODE)" }
 
-          Remove-Item -LiteralPath $parentDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $parentDir -Recurse -Force -ErrorAction SilentlyContinue
+          } catch {
+            $msg = ($_.Exception.Message -replace '[\r\n]+', ' | ')
+            Write-Host "::error title=SmokeVerifyFailed::$msg"
+            throw
+          }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
