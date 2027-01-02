@@ -1,233 +1,117 @@
-<div align="center">
+# CUST CTF
 
-# VANGUARD CTF for DeepSeek Harness (DSH)
+**面向校内训练和授权竞赛的 Windows 桌面工作台。** 按比赛建立工作空间，每道题拥有独立的目录和会话。赛后打开一道题，就能找到当时的附件、对话、执行记录和题解。
 
-**全赛制通用 CTF 极速解题 Agent 预设 + 全自动竞赛工作台插件**
-
-简体中文 | [English](README.en.md)
-
-[![Standalone](https://img.shields.io/badge/standalone-0.4.0-2563eb)](docs/UI_V2.md)
-[![Release](https://img.shields.io/badge/release-v2026.29.0-2563eb)](#版本与更新)
-[![Plugin](https://img.shields.io/badge/dsh--ctf-1.10.0--vanguard-0ea5e9)](#二次开发声明)
-[![DSH Compatibility](https://img.shields.io/badge/DSH-0.4.0--rc.1%20%7C%200.3.0--rc.2%2B-10b981)](docs/DSH_COMPATIBILITY.md)
-[![MCP Tools](https://img.shields.io/badge/MCP-28%20Eager%20Tools-8b5cf6)](docs/ARCHITECTURE.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](LICENSE)
-[![Based on CarpSec/awesome_dshCTF](https://img.shields.io/badge/based%20on-CarpSec%2Fawesome__dshCTF-111827)](https://github.com/CarpSec/awesome_dshCTF/)
-[![CI](https://img.shields.io/badge/CI-smoke%20%2B%20plugin%20tests-22c55e)](.github/workflows/ci.yml)
-
-</div>
-
-> [!NOTE]
-> **CUST CTF 0.5.5 独立桌面版**
->
-> 本版本仅提供本机执行。启动时不检测 Docker 或 WSL，不会安装或导入 Linux 环境。执行命令前需单独授权，本次授权适用于所有工作空间，重启后失效。命令可读写当前用户文件和访问网络，请仅处理可信内容。若配置要求隔离执行，任务会被阻止。「模型设置」在受保护安装的 Windows 桌面端支持可选「服务托管」密钥（由独立低权限服务 `NT SERVICE\CustCtfKeyBroker` 加密保管并代发已确认 HTTPS 请求，首次录入后永不返回主程序或命令进程，重启免重输且兼容本机执行），同时保留「仅本次使用」内存临时密钥与旧版磁盘密钥互斥保护。未启用或未验证独立服务时保持安全默认。
->
-> 沙盒实现与开发测试仍在仓库中，安装包不携带管理器或镜像。下方有关 WSL、Docker 的旧版介绍和截图供历史开发参考。详见 [0.5.5 回归记录](docs/STABILITY_CHECKPOINTS.md)。
->
-> 新界面说明与验收见 **[docs/UI_V2.md](docs/UI_V2.md)**，独立宿主运行/打包/旧数据迁移见 **[host/README.md](host/README.md)**，沙盒构建与安全边界见 **[sandbox/README.md](sandbox/README.md)**，工具使用审计复核见 **[docs/TOOL_USAGE_AUDIT.md](docs/TOOL_USAGE_AUDIT.md)**。
->
-> 下文主要描述被本应用保留为「高级工作台」与核心引擎的 `dsh-ctf/` 插件及 `dsh-guosai-preset/` 解题预设；其中高级功能在桌面版 `/legacy` 中继续可用。
+[下载 Windows x64 测试包](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/53288100352/artifacts/18462205742) · [查看 v0.5.5 源码](https://github.com/lixinning1517/vanguard-ctf-standalone/tree/checkpoints/v0.5.5) · [查看 Windows 验收记录](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/53288100352)
 
 > [!IMPORTANT]
-> **二次开发声明（Derived From）**  
-> 本仓库中的工作台插件 **`dsh-ctf/`**（`@local/dsh-ctf`）基于 **[CarpSec/awesome_dshCTF](https://github.com/CarpSec/awesome_dshCTF/)**（MIT License，Copyright © 2026 CarpSec）**深度二次开发**而来。我们在保留原项目轻量 DSH CTF 模式理念与 MIT 许可声明的基础上，新增了 AES-256-GCM 凭据托管库、6 层防环境争抢调度、按方向配额、只读在线环境同步、Rust 原生加速内核、SSE 事件驱动、DSH 模型直读调控与测活容灾、WSL/SSH 双模算力联动、24 类网盘识别，以及配套的 **`dsh-guosai-preset/`** 解题 Agent 本体。完整第三方署名与许可协议请参见 **[NOTICE.md](NOTICE.md)**。
+> 默认分支 `main` 保留 v0.4.0 代码。本文介绍的 **CUST CTF v0.5.5** 位于 [`checkpoints/v0.5.5`](https://github.com/lixinning1517/vanguard-ctf-standalone/tree/checkpoints/v0.5.5)。下载源码或参与开发时，请选择这个分支。
 
-> [!TIP]
-> **DSH 版本适配说明**  
-> - **推荐 / 实测**：**DeepSeek Harness (DSH) `0.4.0-rc.1`**（原生支持 `promoteOnTimeout` 自动转后台、`/goal` 长程续跑、`tool-document` 按需渲染、`compaction-basic` 0.4.0 检查点引用、`workspaceRegistry.deleteSession`、Environment-v3 `resolveByPath`/`mainDirectory`、`workspace/session-stop`）。  
-> - **向下兼容**：**DSH `0.3.0-rc.2` ~ `0.3.0-rc.4`**（`engines.dsh: "^0.3.0-rc.2 || ^0.4.0-rc.1"`，自动回退 `Workspace.path` 与 `archiveSession`）。  
-> - **不支持**：`< 0.3.0-rc.2`。详见 **[docs/DSH_COMPATIBILITY.md](docs/DSH_COMPATIBILITY.md)**。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/session-dark.png">
+  <img src="docs/readme/session-light.png" alt="CUST CTF 会话页。左侧列出春季训练营的题目，中间展示时间线，右侧提示候选结果仍待确认。" width="100%">
+</picture>
 
----
+*图为 v0.5.5 的「消失的两分钟」演示会话。题目、日志及模型回复均为合成数据。*
 
-## 近期实战战绩与实拍截图
+## 从一道题开始
 
-以下数据与截图均来自 **第二十届全国大学生信息安全竞赛（创新实践能力赛）暨第四届“长城杯”网数智安全大赛（防护赛）初赛** 单日实战运行记录（未对解题率做任何美化或删减）：
+图中的两份材料记录了设备重启和校时。记录中断了多久？校时影响计算吗？用这道小题走一遍从导入到复盘的过程。
 
-| 指标 | 实测结果 | 备注 |
-| :--- | :--- | :--- |
-| **总解题进度** | **34 / 45（75.6%）** | 单模型全程锁定实战跑分 |
-| **Crypto** | **3 / 3（100% AK）** | 全清 |
-| **Reverse** | **7 / 8（87.5%）** | 含高分硬题突破 |
-| **PWN** | **12 / 14（85.7%）** | 覆盖栈/堆/沙箱/浏览器与虚拟化等题型 |
-| **AI 安全** | **4 / 6（66.7%）** | 模型取证/对抗/黑盒分析 |
-| **Web** | **8 / 13（61.5%）** | 多阶段利用链与组件审计 |
-| **Misc** | **0 / 1** | 赛后 `v2026.29.0` 已针对性补齐 Sysmon IR / 帧协议 / Gilbert / 音频增强与 ASR / ZIP&PCAPNG 注释分诊 |
-| **API 请求次数** | **30,893 次** | 08:00–17:00 持续高并发实战 |
-| **总 Token 消耗** | **9,482,610,608（≈9.48B）** | 界面实测 KV 缓存命中率高达 **99.6%**（270 tok/s，单主控会话 120 轮 990 步） |
-| **当日 API 费用** | **¥451.07 CNY** | 折合平均约 **¥13.27 / 题** |
+<details>
+<summary>展开示例，复制成两个文本文件即可试用</summary>
 
-### 1. 赛场榜单实拍（34 / 45）
-
-![第二十届全国大学生信息安全竞赛暨第四届长城杯初赛解题实拍 34/45](docs/images/ciscn2026-scoreboard-34of45.jpg)
-
-### 2. 当日 API 调用与 Token 消耗统计（¥451.07 · 30,893 次 · 9.48B Tokens）
-
-![当日 API 调用次数、Token 消耗与费用统计图](docs/images/api-usage-9.48b-tokens.png)
-
-### 3. DSH CTF 工作台运行实拍（Agent0 平台主控 · 防争抢模式 · Rust 原生内核 · 29 份 WP 索引）
-
-![VANGUARD DSH CTF 工作台实际运行界面（设置中心、防抢容器模式、WP 索引与目录树）](docs/images/workbench-live-ui.jpg)
-
-### 4. DSH 模型调控与容灾中心（直读 11 供应商 / 25 模型 · 思考等级 · 一键迁移与备用容灾）
-
-![DSH 模型调控与容灾中心实际界面](docs/images/model-control-center.png)
-
-### 5. 算力联动中心（动态性能调控 · WSL-Kali · 远程 Linux / Windows SSH/WinRM 节点）
-
-![算力联动中心实际界面（动态性能调控、WSL-Kali 与远程服务器）](docs/images/compute-linkage-center.png)
-
-### 6. 平台账号加密托管库（AES-256-GCM · 永不回显明文 · 解题会话物理隔离）
-
-![平台账号加密托管库（AES-256-GCM）实际界面](docs/images/credential-vault-aes256.png)
-
-> **关于截图脱敏**：所有截图仅用于展示真实解题进度与插件交互状态，不含 API Key、Cookie、账号密码或明文 Flag，本地路径与无关背景信息已作打码/裁剪处理。
-
----
-
-## 与上游 `CarpSec/awesome_dshCTF` 的核心差异
-
-| 维度 | 上游 `CarpSec/awesome_dshCTF` | 本项目 `VANGUARD CTF (v2026.29.0)` |
-| :--- | :--- | :--- |
-| **交付形态** | 单插件（CTF 模式工作台） | **双包一体**：`@local/dsh-guosai-preset`（解题本体）+ `@local/dsh-ctf`（工作台插件） |
-| **DSH 版本适配** | 早期 DSH 版本 | **DSH `0.4.0-rc.1` 原生适配 + 兼容 `0.3.0-rc.2+`** |
-| **解题核心与工具** | 依赖会话自带能力 | **18 份按需参考 + 42 子命令 `ctfkit` + 32 子命令 `lattice_math` + 28 eager MCP 工具** |
-| **平台凭据安全** | 常规存储 | **AES-256-GCM 加密库 + 内存态 `adapter.auth` + 解题会话 `tools.guard()` 硬边界拦截** |
-| **并发与防争抢** | 基础队列 | **不限并发一题一 Agent + 6 层防环境争抢 + 按方向配额 + 只读一键同步平台在线环境** |
-| **前端与性能** | 标准 JS 轮询 | **零依赖 Rust 原生内核（`dsh-ctf-core.exe`）+ SSE 事件驱动 + `46B` `?rev=` 短路心跳 + 零 `window.confirm`** |
-| **模型调度与容灾** | 跟随宿主 | **直读 DSH 模型目录、真实测活 Probe、思考等级调控、429 冷却解析、自动备用切换与一键续跑** |
-| **算力与网盘联动** | 单机 | **WSL-Kali + Linux/Windows 双模 SSH/SFTP 算力联动 + 24 类网盘自动识别归档** |
-| **题目管理** | 创建与查看 | **完整增删改（标题/方向/描述重写/附件增删/冻结隔离/安全删除与会话清理）** |
-| **赛后沉淀** | 题解导出 | **Markdown / Word（`.docx` 模板）/ PDF 一键总题解导出与侧栏 WP 索引** |
-
----
-
-## DSH 版本适配矩阵
-
-| DSH 版本 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| **`0.4.0-rc.1`** | ✅ **推荐 / 实测** | 完整适配 Environment-v3、`deleteSession`、`workspace/session-stop`、`sessionController.rename`、`promoteOnTimeout`、`wakeup`、`/goal`、`tool-document`、`compaction-basic` 0.4.0 |
-| **`0.3.0-rc.2 ~ 0.3.0-rc.4`** | ✅ **向下兼容** | `engines.dsh` 已放行，插件自动回退 `Workspace.path` / `archiveSession`；若在 `0.3.x` 使用 preset，参见 [docs/DSH_COMPATIBILITY.md](docs/DSH_COMPATIBILITY.md) |
-| **`< 0.3.0-rc.2`** | ❌ 不支持 | 缺少必要 Host 服务与预设插件契约 |
-
----
-
-## 系统架构
-
-```mermaid
-flowchart LR
-  User["选手 / 裁判"] --> UI["DSH CTF 工作台 UI (client.js)"]
-  UI -->|"SSE + ?rev= 心跳"| Host["@local/dsh-ctf Host (index.js / controller.js)"]
-  Host --> Core["Rust 原生加速核心 (dsh-ctf-core.exe / JS 回落)"]
-  Host --> Vault["AES-256-GCM 凭据库 & 内存态 Auth"]
-  Host --> Agent0["Agent0 平台主控 (拉题/下载/同步/提交)"]
-  Host --> Solvers["一题一独立 Agent (不限并发, guosai2026 预设)"]
-  Solvers -->|"tools.guard() 隔离平台密钥/API"| MCP["vanguard_ctf MCP (28 Eager Tools)"]
-  MCP --> Local["本机工具链 (ctfkit 42 + lattice_math 32 + misckit)"]
-  MCP --> Compute["WSL-Kali / Linux & Windows SSH/SFTP"]
-```
-
-更深入的模块边界、防争抢状态机与 MCP 工具说明见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**。
-
-### 核心特性一览
-- **全赛制 13 大方向覆盖**：`Web` / `Pwn` / `Re` / `Crypto` / `Misc` / `Forensics` / `AI` / `Mobile` / `OSINT` / `Blockchain` / `Hardware` / `Cloud` / `AWDP`。
-- **单模型全程锁定**：预设显式设置 `modelSelection: false`、`modelDiscovery: false`，默认全程使用你在 DSH 里选定的同一模型（不强制切模）。
-- **深度 MISC 强化（v2026.29.0）**：`triage` 深度解析 ZIP 注释 / PCAPNG 选项注释 / Sysmon JSONL；`misckit` 新增 Gilbert 任意矩形像素解混淆、音频带通降噪增强与 ASR、重复二进制 C2 帧探测、`sysmon_ir` 噪声过滤与 DNS Base32 重组。
-- **6 层防环境争抢调度**：运行态 `adapter.auth` 仅驻内存、解题会话 `tools.guard()` 硬拦截平台 API 与密钥路径、`仅同步(防抢)` / `自动` / `手动` 三档容器模式、按方向配额上限、冷却退避重试与只读一键同步平台在线容器。
-- **动态资源调控**：支持 `auto` / `eco` / `balanced` / `turbo` 本机内存压力感知调度，自动缩放并发线程并在高压力下回收闲置 Worker。
-
----
-
-## 30 秒快速安装
-
-### 环境要求
-- **DeepSeek Harness (DSH) `0.4.0-rc.1`**（推荐）或 `0.3.0-rc.2 ~ 0.3.0-rc.4`（至少打开过一次以生成 `DSH_HOME`）
-- **Python 3.10+**（Windows 安装时勾选 `Add Python to PATH`）
-- 可选：`WSL-Kali`、`rustc`（仅非 Windows 平台需要自行编译 Rust 内核）、`Chrome / Edge`（用于 PDF 导出）、`IDA Pro` / `JADX`
-
-### Windows 一键安装（推荐）
-1. 下载或克隆本仓库到任意无特殊字符目录。
-2. 双击 **`一键安装.bat`**（自动检测 `DSH_HOME` 与 Python，自动渲染本机 `cordis.patch.yml` 并执行自检）。
-   - 或在 PowerShell 中执行：
-     ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SetDefault
-     ```
-
-### macOS / Linux / 自定义路径
-```bash
-python3 -X utf8 install.py --dsh-home ~/.dsh --profile desktop --set-default
-```
-> 追加 `--install-deps` 可一并安装 `requirements.txt` 中的可选增强库（密码学、图像处理、Word 导出、SSH 等）。
-
-### 安装后 3 步开打
-1. **彻底退出并重启 DSH Desktop**（系统托盘也要退出；若升级后插件列表显示已禁用，重新启用 `@local/dsh-ctf` 即可）。
-2. 在 DSH「设置 → 模型」中配置你自己的模型供应商与 API Key。
-3. 新建会话选择 **`VANGUARD · 全赛制 CTF 通用版（DSH 原生）`**，点击左下角 **`⚑ CTF 模式`**，选择空白比赛根目录即可开始。
-
-完整图文配置、环境变量与 FAQ 请见 **[docs/INSTALL_AND_USAGE.md](docs/INSTALL_AND_USAGE.md)**。
-
----
-
-## 目录结构
+`events.txt`
 
 ```text
-vanguard-ctf-dsh/
-├── dsh-guosai-preset/          # Agent 解题本体（@local/dsh-guosai-preset）
-│   ├── build.py                # 可移植配置渲染与 round-trip 校验
-│   ├── persona.template.md     # 薄常驻人设模板（渲染后 <4,200 字符）
-│   ├── cordis.patch.template.yml
-│   ├── skills/                 # guosai-2026（含 18 份参考卡）+ ctf-mobile
-│   └── tools/                  # ctfkit / lattice_math / misckit / reconkit / remote_exec / vanguard_mcp 等
-├── dsh-ctf/                    # CTF 工作台插件（@local/dsh-ctf，基于 CarpSec/awesome_dshCTF 二开）
-│   ├── index.js                # Host 服务与 HTTP/SSE API
-│   ├── client.js               # DSH 原生 UI 与零 confirm 交互
-│   ├── lib/                    # vault / controller / model_control / platform_adapter / baidupan / compute 等
-│   ├── bin/dsh-ctf-core.exe    # 零依赖 Rust 原生加速核心（Windows，204 KB）
-│   ├── native/dsh_ctf_core.rs  # Rust 核心源码（跨平台可重编，缺省自动回落 JS）
-│   └── scripts/export_docx.py  # Word/PDF 总题解导出脚本
-├── docs/
-│   ├── images/                 # 实战榜单、API 消耗与工作台实拍截图
-│   ├── DSH_COMPATIBILITY.md    # DSH 0.4.0-rc.1 与 0.3.x 适配详解
-│   ├── ARCHITECTURE.md         # 系统架构与安全边界
-│   └── INSTALL_AND_USAGE.md    # 完整安装与实战使用手册
-├── tests/
-│   ├── smoke_oss.py            # 隐私/密钥/链接/MCP 28 工具/语法全量 CI 门禁
-│   └── test_ctf_plugin.mjs     # 工作台插件端到端与 DSH 0.4.0 兼容单测
-├── .github/                    # GitHub Actions CI 与 Issue/PR 模板
-├── install.py / install.ps1 / 一键安装.bat / uninstall.py
-├── NOTICE.md                   # 第三方项目署名与许可协议全文
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-└── LICENSE                     # MIT License（保留 CarpSec 版权声明）
+09:00:00 开始记录，随后设备离线
+09:02:00 重启结束，恢复记录
+09:03:00 系统完成校时
 ```
 
----
+`clock.txt`
 
-## 本地自检与开发
+```text
+前两个时间戳使用同一时钟。
+从开始记录到重启结束相隔多久？以秒为单位，答案格式为 flag{秒数}。
+```
+
+</details>
+
+1. **整理题目。** 新建「春季训练营」工作空间，选择一个专用的本地目录。点「导入题目」，拖入两个文件，填写题名，手动选择 `Misc`。只想整理材料时，选「仅创建」。
+2. **说明目标。** [配好模型](#安装与首次配置)后，在题目描述里写下「请按时间排列事件，说明校时是否影响结果，把计算过程写进题解」。准备好后点「创建并开始」。会话中可以继续补充材料。
+3. **检查过程。** 主对话显示分析和结论。「进展」显示当前发现和下一步。想核对具体操作时，打开「执行记录」。「文件」里能查看输出，「用量」里能查看本题模型调用和 Token 消耗。
+4. **复核答案。** 模型给出的 `flag{120}` 会先标为「待确认」。打开「题解」对照原始时间戳，核实后点「确认正确」。如果证据有误，点「标记不正确」让 Agent 继续检查。
+
+工作空间按目录分别保存。任务运行时可以预览其他工作空间，切换执行前要先结束或停止当前任务。**v0.5.5 暂不支持跨工作空间同时执行。**
+
+## 安装与首次配置
+
+Windows x64 安装包自带桌面运行环境和 Python，无需另装 DeepSeek Harness、Docker 或 WSL。
+
+1. 登录 GitHub，下载上方的构建产物，解压 ZIP，运行 `CUST-CTF-Setup-0.5.5.exe`。这是测试构建，GitHub Actions 预计保留到 **2027 年 2 月 1 日（UTC）**。过期后可查看 [Windows 构建记录](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/53288100352) 和[对应源码](https://github.com/lixinning1517/vanguard-ctf-standalone/tree/de740c6f7ae3831be8d4418d309140652c8e41d2)。
+2. 想让 API Key 在重启后继续可用，同时保留本机执行能力，安装时勾选 **「启用独立低权限密钥托管服务」**，确认 Windows 管理员权限提示。临时试用可直接按默认选项安装。
+3. 打开「模型设置」，选择 DeepSeek、智谱或「自定义（OpenAI 兼容）」。接入第三方服务时先核对 Base URL，再选择密钥模式并输入 API Key。
+4. 点击「获取模型」并选择模型。若服务商不提供模型列表，可点「手动添加模型」填写模型 ID。点击「保存模型配置」，再点「测试连接」。能获取模型列表，不代表该账号有权调用每个模型。
+
+<details>
+<summary>校验安装包完整性</summary>
+
+在解压目录里用 PowerShell 运行以下命令，将结果与下方的 SHA-256 对照。校验对象是解压后的 EXE 文件。
+
+```powershell
+Get-FileHash .\CUST-CTF-Setup-0.5.5.exe -Algorithm SHA256
+```
+
+```text
+b0c5b25cd6d78c12aee611868dbe77f629a01944bf709c97bd8d70a84026ee64
+```
+
+</details>
+
+### 选哪种密钥模式？
+
+| 模型设置 | 重启应用后 | 能否授权本机执行 |
+| --- | --- | --- |
+| **服务托管** | 由 Windows 独立服务保管，免重输 | 可以，需已安装服务并通过校验 |
+| **仅本次使用** | 主进程退出后失效，需要重新输入 | 可以，适合临时试用 |
+| **保存到本机** | 旧版桌面配置保留密钥 | 不可以，保留旧版密钥时会阻止授权 |
+
+**切换了模式，仍然无法授权？** 检查所有供应商是否还留有旧版已保存密钥。先确认自己能重新取得密钥，再逐项清除旧版密钥并保存，随后用选定的新模式重新录入。应用不会自动迁移旧密钥。服务不可用时，托管请求会停止。
+
+> [!WARNING]
+> **本机执行没有沙盒隔离。** 授权后的命令能以当前用户权限读写文件、访问网络。授权覆盖本次启动的所有工作空间，退出重启后需要重新确认。密钥托管只负责保管凭据和代发模型请求。请仅处理可信、获授权的材料，并遵守比赛对 AI 辅助的规定。
+>
+> 使用第三方模型时，题面、对话和工具输出可能发送到所选服务商。提交前请脱敏，避免在题面或对话里粘贴密钥。用量面板供复盘参考，实际费用以服务商账单为准。
+
+## 从源码运行
+
+以下命令使用 v0.5.5 分支。开发环境可使用 Node.js 22 LTS、npm 和 Python 3。源码启动不会安装 Windows 密钥托管服务。
 
 ```bash
-# 1) 开源仓库静态/隐私/MCP 28 工具/链接全量自检
-python3 -X utf8 tests/smoke_oss.py
-
-# 2) @local/dsh-ctf 插件集成与 DSH 0.4.0 兼容性测试
-node tests/test_ctf_plugin.mjs
+git clone --branch checkpoints/v0.5.5 --single-branch https://github.com/lixinning1517/vanguard-ctf-standalone.git
+cd vanguard-ctf-standalone
+npm ci
+node node_modules/electron/install.js
+npm run build:web
+npm run desktop
 ```
 
-如需参与贡献、反馈问题或提交安全漏洞，请分别阅读 [CONTRIBUTING.md](CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) 与 [SECURITY.md](SECURITY.md)。
+### 读懂一次会话
 
----
+| 想了解什么 | 建议从这里开始 |
+| --- | --- |
+| 应用如何启动、窗口怎样连接本地服务 | [Electron 入口](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/host/electron/main.mjs) → [本地服务](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/host/server.mjs) |
+| 题目、进展和用量怎样显示 | [会话页面](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/web/src/components/SessionPage.tsx) → [右侧面板](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/web/src/components/SessionPanels.tsx) |
+| 模型列表从哪里来，如何发出请求 | [模型设置](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/web/src/components/SettingsModals.tsx) → [模型列表](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/host/model-catalog.mjs) → [模型调用](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/host/llm.mjs) |
+| 为什么授权会被阻止，密钥交给谁 | [本机权限检查](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/host/local-execution.mjs) · [Windows 托管服务](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/installer/CustCtfKeyBroker.cs) |
 
-## 合规与免责声明
+提交改动前可运行 `npm run typecheck:web` 和 `npm run test:stability`。浏览器用例需要 Edge 或 Chrome，可用 `EDGE_PATH` 指定浏览器可执行文件。单独验证密钥托管逻辑可运行 `npm run test:key-broker`。
 
-本项目**仅用于授权的 CTF 竞赛、安全研究、教学演练与合法防御测试**。使用者必须严格遵守所在国家/地区法律法规及目标比赛平台规则；严禁用于未经授权的渗透、攻击或数据窃取。作者及贡献者不对任何滥用行为承担责任。
+[本地回归记录](https://github.com/lixinning1517/vanguard-ctf-standalone/blob/checkpoints/v0.5.5/docs/STABILITY_CHECKPOINTS.md) 区分通过、部分执行和跳过的项目。[Windows CI](https://github.com/lixinning1517/vanguard-ctf-standalone/actions/runs/53288100352) 验证了安装、桌面启动、服务重启后的密钥复用、清除和卸载。托管测试使用合成密钥和本地模拟服务，未验证真实供应商账号。
 
----
+## 项目来源与许可
 
-## 致谢与开源协议
+CUST CTF 在 **VANGUARD CTF for DeepSeek Harness** 的基础上开发，保留了 `dsh-ctf/` 工作台插件和 `dsh-guosai-preset/` 预设。本仓库提供独立的 Node.js 宿主、Electron 桌面程序、React 界面和 Windows 安装器。
 
-- **主上游项目**：**[CarpSec/awesome_dshCTF](https://github.com/CarpSec/awesome_dshCTF/)**（MIT License）—— 本项目 `dsh-ctf/` 的二开基础。
-- **架构灵感与参考**：
-  - **[Minglink/dsh-infinite-gen-n](https://github.com/Minglink/dsh-infinite-gen-n)**（非商业开源公益许可协议，仅借鉴角色化分兵思路并独立重写，完整许可文本见 [NOTICE.md](NOTICE.md)）。
-  - **[ljagiello/ctf-skills](https://github.com/ljagiello/ctf-skills)** 与 **[ookini-kawaii/ctf-skills](https://github.com/ookini-kawaii/ctf-skills)**（方法论参考）。
-- **本仓库协议**：[MIT License](LICENSE)（Copyright © 2026 CarpSec & VANGUARD-CTF Contributors；其中 `NOTICE.md` 列明的第三方参考协议按原条款适用）。
+工作台插件源自 [CarpSec/awesome_dshCTF](https://github.com/CarpSec/awesome_dshCTF)。感谢 CarpSec、VANGUARD-CTF 贡献者及相关开源项目。项目采用 [MIT 许可](LICENSE)，第三方署名和授权条款见 [NOTICE.md](NOTICE.md)。
