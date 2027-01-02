@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$version = if ($pkg.version) { [string]$pkg.version } else { '0.5.1' }
+$version = if ($pkg.version) { [string]$pkg.version } else { '0.5.5' }
 $out = Join-Path $root 'release\CUSTCTF'
 
 # Build the React/TypeScript UI into host\ui\app before copying host sources.
@@ -48,7 +48,7 @@ if ($env:RCEDIT_EXE -and (Test-Path -LiteralPath $env:RCEDIT_EXE)) {
     $rceditExe = $localRcedit
 }
 if ($rceditExe -and (Test-Path -LiteralPath $icoPath)) {
-    $ver4 = if ($version -match '^\d+\.\d+\.\d+$') { "$version.0" } else { '0.5.1.0' }
+    $ver4 = if ($version -match '^\d+\.\d+\.\d+$') { "$version.0" } else { '0.5.5.0' }
     & $rceditExe $newExe `
         --set-icon $icoPath `
         --set-version-string 'ProductName' 'CUST CTF' `
@@ -76,5 +76,30 @@ foreach ($pkgName in 'react', 'react-dom', 'scheduler', 'loose-envify', 'js-toke
     }
 }
 
+# 4. Compile independent low-privilege Windows Key Broker service & client pipe verifier (CustCtfKeyBroker.exe).
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$brokerSource = Join-Path $root 'installer\CustCtfKeyBroker.cs'
+$brokerExe = Join-Path $out 'CustCtfKeyBroker.exe'
+if (!(Test-Path -LiteralPath $csc)) {
+    throw "csc.exe missing at $csc"
+}
+$brokerArgs = @(
+    '/nologo', '/codepage:65001', '/platform:x64', '/target:exe', '/optimize+',
+    "/out:$brokerExe",
+    "/win32icon:$icoPath",
+    '/reference:System.dll',
+    '/reference:System.Core.dll',
+    '/reference:System.Security.dll',
+    '/reference:System.ServiceProcess.dll',
+    '/reference:System.Web.Extensions.dll',
+    '/reference:System.Net.Http.dll',
+    $brokerSource
+)
+& $csc @brokerArgs
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $brokerExe)) {
+    throw 'CustCtfKeyBroker.exe compile failed'
+}
+
 Write-Output "portable build: $out"
 Write-Output "executable: $newExe"
+Write-Output "key broker: $brokerExe"

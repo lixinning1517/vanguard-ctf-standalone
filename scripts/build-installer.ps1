@@ -4,7 +4,7 @@ param([switch]$SkipPortable)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$version = if ($pkg.version) { [string]$pkg.version } else { '0.5.1' }
+$version = if ($pkg.version) { [string]$pkg.version } else { '0.5.5' }
 $portable = Join-Path $root 'release\CUSTCTF'
 $portableExe = Join-Path $portable 'CUSTCTF.exe'
 
@@ -40,6 +40,7 @@ $cscArgs = @(
     "/win32icon:$ico",
     '/reference:System.Windows.Forms.dll',
     '/reference:System.Drawing.dll',
+    '/reference:System.ServiceProcess.dll',
     '/reference:System.IO.Compression.dll',
     '/reference:System.IO.Compression.FileSystem.dll',
     "/resource:$ico,cust-emblem.ico",

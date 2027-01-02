@@ -6,6 +6,12 @@ using System.Drawing.Text;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -14,46 +20,86 @@ static class InstallerProgram
     public const string ProductName = "CUST CTF";
     public const string ExeName = "CUSTCTF.exe";
     public const string LegacyExeName = "VanguardCTF.exe";
+    public const string BrokerExeName = "CustCtfKeyBroker.exe";
+    public const string UninstallerExeName = "Uninstall-CUSTCTF.exe";
+    public const string ServiceName = "CustCtfKeyBroker";
+    public const string ServiceAccountName = "NT SERVICE\\CustCtfKeyBroker";
     public const string FolderName = "CUSTCTF";
-    public const string ProductVersion = "0.5.4";
+    public const string ProductVersion = "0.5.5";
 
     [STAThread]
     static int Main(string[] args)
     {
         bool silent = false;
         bool noShortcut = false;
+        bool installBroker = false;
+        bool uninstall = false;
+        bool purgeBrokerData = false;
         string dirArg = "";
         string previewPath = "";
-        foreach (var raw in args)
+
+        string selfPath = "";
+        try { selfPath = Assembly.GetExecutingAssembly().Location; } catch { }
+        string selfLeaf = string.IsNullOrEmpty(selfPath) ? "" : Path.GetFileName(selfPath);
+        if (selfLeaf.StartsWith("Uninstall", StringComparison.OrdinalIgnoreCase))
         {
-            string a = raw ?? "";
-            if (a.Equals("/S", StringComparison.OrdinalIgnoreCase) || a.Equals("/silent", StringComparison.OrdinalIgnoreCase)) silent = true;
-            else if (a.Equals("/NOSHORTCUT", StringComparison.OrdinalIgnoreCase)) noShortcut = true;
-            else if (a.StartsWith("/DIR=", StringComparison.OrdinalIgnoreCase)) dirArg = a.Substring(5).Trim('"');
-            else if (a.StartsWith("/PREVIEW=", StringComparison.OrdinalIgnoreCase)) previewPath = a.Substring(9).Trim('"');
+            uninstall = true;
+            if (!string.IsNullOrEmpty(selfPath))
+            {
+                dirArg = Path.GetDirectoryName(selfPath);
+            }
         }
-        string defaultTarget = Path.Combine(
+
+        if (args != null)
+        {
+            foreach (var raw in args)
+            {
+                string a = raw ?? "";
+                if (a.Equals("/S", StringComparison.OrdinalIgnoreCase) || a.Equals("/silent", StringComparison.OrdinalIgnoreCase)) silent = true;
+                else if (a.Equals("/NOSHORTCUT", StringComparison.OrdinalIgnoreCase)) noShortcut = true;
+                else if (a.Equals("/INSTALLBROKER", StringComparison.OrdinalIgnoreCase) || a.Equals("/UPGRADEBROKER", StringComparison.OrdinalIgnoreCase)) installBroker = true;
+                else if (a.Equals("/UNINSTALL", StringComparison.OrdinalIgnoreCase)) uninstall = true;
+                else if (a.Equals("/PURGEBROKERDATA", StringComparison.OrdinalIgnoreCase)) purgeBrokerData = true;
+                else if (a.StartsWith("/DIR=", StringComparison.OrdinalIgnoreCase)) dirArg = a.Substring(5).Trim('"');
+                else if (a.StartsWith("/PREVIEW=", StringComparison.OrdinalIgnoreCase)) previewPath = a.Substring(9).Trim('"');
+            }
+        }
+
+        string perUserDefault = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Programs",
             FolderName);
-        string target = ResolveInstallDir(string.IsNullOrEmpty(dirArg) ? defaultTarget : dirArg);
+        string protectedDefault = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            FolderName);
+        string baseDefault = installBroker ? protectedDefault : perUserDefault;
+        string target = ResolveInstallDir(string.IsNullOrEmpty(dirArg) ? baseDefault : dirArg);
 
         if (!string.IsNullOrEmpty(previewPath))
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var form = new InstallForm(target))
+            using (var form = new InstallForm(perUserDefault, protectedDefault, installBroker))
             {
                 form.RenderPreview(previewPath);
             }
             return 0;
         }
 
+        if (uninstall)
+        {
+            return RunUninstallFlow(target, silent, purgeBrokerData);
+        }
+
         if (silent)
         {
             try
             {
-                Install(target, !noShortcut, !noShortcut, false, null, !noShortcut);
+                if (installBroker && !IsAdministrator())
+                {
+                    throw new Exception("静默安装或升级独立低权限密钥托管服务（/INSTALLBROKER）需要以管理员权限运行安装程序。");
+                }
+                Install(target, !noShortcut, !noShortcut, false, null, !noShortcut, installBroker);
                 return 0;
             }
             catch (Exception ex)
@@ -65,14 +111,183 @@ static class InstallerProgram
                         ex.ToString());
                 }
                 catch { }
+                Console.Error.WriteLine(ex.Message);
                 return 1;
             }
         }
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new InstallForm(target));
+        Application.Run(new InstallForm(string.IsNullOrEmpty(dirArg) ? perUserDefault : target, protectedDefault, installBroker));
         return 0;
+    }
+
+    public static bool IsAdministrator()
+    {
+        try
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var principal = new WindowsPrincipal(identity);
+                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool ServiceExists(string serviceName)
+    {
+        try
+        {
+            ServiceController[] services = ServiceController.GetServices();
+            for (int i = 0; i < services.Length; i++)
+            {
+                if (string.Equals(services[i].ServiceName, serviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    static int RunUninstallFlow(string targetDir, bool silent, bool purgeBrokerData)
+    {
+        try
+        {
+            bool hasService = ServiceExists(ServiceName);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            bool inProtectedDir = !string.IsNullOrEmpty(targetDir)
+                && !string.IsNullOrEmpty(programFiles)
+                && Path.GetFullPath(targetDir).StartsWith(Path.GetFullPath(programFiles), StringComparison.OrdinalIgnoreCase);
+
+            if (!silent)
+            {
+                Application.EnableVisualStyles();
+                string prompt = "确认卸载 CUST CTF 桌面程序？\n"
+                    + "目标目录：" + targetDir + "\n"
+                    + (hasService ? "• 将同时停止并移除独立密钥托管服务（CustCtfKeyBroker，需要管理员权限）。\n" : "")
+                    + "• 不会删除您的比赛工作空间目录与题目文件。";
+                if (MessageBox.Show(prompt, "CUST CTF 卸载确认", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    return 0;
+                }
+                if (hasService && !purgeBrokerData)
+                {
+                    DialogResult clearKeys = MessageBox.Show(
+                        "是否一并清除独立密钥托管服务中加密保存的第三方 API Key（%ProgramData%\\CUSTCTF\\KeyBroker）？\n选择「是」彻底清除托管凭据；选择「否」仅移除服务注册与程序文件。",
+                        "CUST CTF 托管凭据清理",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+                    purgeBrokerData = (clearKeys == DialogResult.Yes);
+                }
+                if ((hasService || inProtectedDir) && !IsAdministrator())
+                {
+                    string self = Assembly.GetExecutingAssembly().Location;
+                    var argsList = new StringBuilder("/UNINSTALL \"/DIR=" + targetDir + "\"");
+                    if (purgeBrokerData) argsList.Append(" /PURGEBROKERDATA");
+                    var psi = new ProcessStartInfo(self, argsList.ToString())
+                    {
+                        Verb = "runas",
+                        UseShellExecute = true,
+                    };
+                    using (var proc = Process.Start(psi))
+                    {
+                        if (proc != null) proc.WaitForExit();
+                        return proc != null ? proc.ExitCode : 0;
+                    }
+                }
+            }
+            else if ((hasService || inProtectedDir) && !IsAdministrator())
+            {
+                throw new Exception("卸载受保护目录或移除 CustCtfKeyBroker 服务需要管理员权限。");
+            }
+
+            Uninstall(targetDir, purgeBrokerData);
+            if (!silent)
+            {
+                MessageBox.Show("CUST CTF 已完成卸载。", "CUST CTF 卸载程序", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            if (!silent)
+            {
+                MessageBox.Show(ex.Message, "CUST CTF 卸载失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            else
+            {
+                Console.Error.WriteLine(ex.Message);
+            }
+            return 1;
+        }
+    }
+
+    public static void Uninstall(string targetDir, bool purgeBrokerData)
+    {
+        EnsureNotRunning(Path.Combine(targetDir, ExeName));
+        EnsureNotRunning(Path.Combine(targetDir, LegacyExeName));
+
+        if (ServiceExists(ServiceName))
+        {
+            StopAndDeleteBrokerService();
+        }
+
+        if (purgeBrokerData)
+        {
+            string programDataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CUSTCTF");
+            string storeDir = Path.Combine(programDataRoot, "KeyBroker");
+            try
+            {
+                if (Directory.Exists(storeDir)) Directory.Delete(storeDir, true);
+                if (Directory.Exists(programDataRoot) && Directory.GetFileSystemEntries(programDataRoot).Length == 0)
+                {
+                    Directory.Delete(programDataRoot, false);
+                }
+            }
+            catch { }
+        }
+
+        try
+        {
+            string desktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "CUST CTF.lnk");
+            string menuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "CUST CTF.lnk");
+            if (File.Exists(desktopLink)) File.Delete(desktopLink);
+            if (File.Exists(menuLink)) File.Delete(menuLink);
+        }
+        catch { }
+
+        if (Directory.Exists(targetDir))
+        {
+            string self = "";
+            try { self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location); } catch { }
+            foreach (string sub in new string[] { "resources", "locales", "swiftshader" })
+            {
+                string subPath = Path.Combine(targetDir, sub);
+                try { if (Directory.Exists(subPath)) Directory.Delete(subPath, true); } catch { }
+            }
+            foreach (string file in Directory.GetFiles(targetDir))
+            {
+                if (!string.IsNullOrEmpty(self) && string.Equals(Path.GetFullPath(file), self, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                try { File.Delete(file); } catch { }
+            }
+            try
+            {
+                if (Directory.GetFileSystemEntries(targetDir).Length == 0)
+                {
+                    Directory.Delete(targetDir, false);
+                }
+            }
+            catch { }
+        }
     }
 
     /// <summary>
@@ -106,6 +321,28 @@ static class InstallerProgram
         return path;
     }
 
+    static void AssertProtectedTargetEligible(string targetDir)
+    {
+        string full = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string[] forbiddenRoots = new string[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Path.GetTempPath(),
+        };
+        for (int i = 0; i < forbiddenRoots.Length; i++)
+        {
+            string root = forbiddenRoots[i];
+            if (string.IsNullOrEmpty(root)) continue;
+            string norm = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (full.StartsWith(norm, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new Exception("启用独立低权限密钥托管服务时，安装目录不能位于当前用户目录或临时目录下（例如 AppData / Temp）。\n请选择受管理员保护的系统路径（默认 C:\\Program Files\\CUSTCTF）。");
+            }
+        }
+    }
+
     static void EnsureNotRunning(string exePath)
     {
         if (!File.Exists(exePath)) return;
@@ -115,7 +352,7 @@ static class InstallerProgram
         }
         catch (IOException)
         {
-            throw new Exception("检测到 CUST CTF 正在运行，请先完全退出程序后再安装。\n不会删除或修改任何已有文件。");
+            throw new Exception("检测到 CUST CTF 正在运行，请先完全退出程序后再继续操作。\n不会删除或修改任何已有文件。");
         }
     }
 
@@ -125,14 +362,30 @@ static class InstallerProgram
         bool startMenuShortcut,
         bool launch,
         Action<string, int> progress,
-        bool createShortcuts)
+        bool createShortcuts,
+        bool installBroker)
     {
         string zipPath = Path.Combine(Path.GetTempPath(), "cust-ctf-payload-" + Guid.NewGuid().ToString("N") + ".zip");
         string staging = Path.Combine(Path.GetTempPath(), "cust-ctf-stage-" + Guid.NewGuid().ToString("N"));
         try
         {
+            if (installBroker)
+            {
+                if (!IsAdministrator())
+                {
+                    throw new Exception("配置独立低权限密钥托管服务需要管理员权限。");
+                }
+                AssertProtectedTargetEligible(targetDir);
+            }
+
             EnsureNotRunning(Path.Combine(targetDir, ExeName));
             EnsureNotRunning(Path.Combine(targetDir, LegacyExeName));
+
+            if (installBroker && ServiceExists(ServiceName))
+            {
+                if (progress != null) progress("正在停止旧版密钥托管服务以准备升级...", 5);
+                StopServiceIfRunning(ServiceName);
+            }
 
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             {
@@ -148,7 +401,7 @@ static class InstallerProgram
                     {
                         file.Write(buffer, 0, read);
                         done += read;
-                        int percent = total > 0 ? (int)(done * 58 / total) : 58;
+                        int percent = total > 0 ? (int)(done * 54 / total) : 54;
                         if (percent != lastPercent)
                         {
                             lastPercent = percent;
@@ -158,20 +411,39 @@ static class InstallerProgram
                 }
             }
 
-            if (progress != null) progress("正在解压运行环境与离线沙盒组件（约 450 MB）...", -1);
+            if (progress != null) progress("正在解压桌面运行环境与解题工具组件...", -1);
             Directory.CreateDirectory(staging);
             ZipFile.ExtractToDirectory(zipPath, staging);
 
-            if (progress != null) progress("正在写入目标目录：" + targetDir, 82);
+            if (progress != null) progress("正在写入目标目录：" + targetDir, 78);
             Directory.CreateDirectory(targetDir);
-            // IMPORTANT: never Directory.Delete the target directory. It may be a user-chosen
-            // folder containing unrelated data. Only overwrite files that belong to this app.
+            // IMPORTANT: never Directory.Delete the target directory. Only overwrite files belonging to this app.
             CopyDirectory(staging, targetDir);
+
+            try
+            {
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(selfExe) && File.Exists(selfExe))
+                {
+                    string uninstallerDest = Path.Combine(targetDir, UninstallerExeName);
+                    if (!string.Equals(Path.GetFullPath(selfExe), Path.GetFullPath(uninstallerDest), StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Copy(selfExe, uninstallerDest, true);
+                    }
+                }
+            }
+            catch { }
 
             try { Directory.Delete(staging, true); } catch { }
 
             string exe = Path.Combine(targetDir, ExeName);
             if (!File.Exists(exe)) throw new Exception("安装完成但未找到主程序 " + ExeName);
+
+            if (installBroker)
+            {
+                if (progress != null) progress("正在锁定安装目录权限并配置独立低权限密钥托管服务...", 88);
+                ProvisionBrokerService(targetDir);
+            }
 
             string iconFile = Path.Combine(targetDir, "resources", "app", "host", "assets", "cust-emblem.ico");
             if (!File.Exists(iconFile)) iconFile = exe;
@@ -186,7 +458,8 @@ static class InstallerProgram
             }
 
             if (progress != null) progress("CUST CTF 安装完成", 100);
-            if (launch)
+            // Security rule: never auto-launch CUSTCTF.exe when running elevated as Administrator.
+            if (launch && !IsAdministrator())
             {
                 LaunchApp(exe, targetDir);
             }
@@ -196,6 +469,190 @@ static class InstallerProgram
             try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
             try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
         }
+    }
+
+    static void ProvisionBrokerService(string targetDir)
+    {
+        string brokerExe = Path.Combine(targetDir, BrokerExeName);
+        string clientExe = Path.Combine(targetDir, ExeName);
+        if (!File.Exists(brokerExe))
+        {
+            throw new Exception("安装载荷缺少服务程序 " + BrokerExeName);
+        }
+
+        // 1. Lock install directory ACL: SYSTEM & Administrators FullControl; Users ReadAndExecute ONLY.
+        HardenInstallDirectoryAcl(targetDir);
+
+        // 2. Register or update CustCtfKeyBroker under dedicated virtual service account NT SERVICE\CustCtfKeyBroker.
+        string binArg = "\"" + brokerExe + "\" --service";
+        if (!ServiceExists(ServiceName))
+        {
+            RunSc("create " + ServiceName + " binPath= \"" + brokerExe.Replace("\"", "\\\"") + " --service\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
+        }
+        else
+        {
+            StopServiceIfRunning(ServiceName);
+            RunSc("config " + ServiceName + " binPath= \"" + brokerExe.Replace("\"", "\\\"") + " --service\" start= auto DisplayName= \"CUST CTF Credential Broker\"", true);
+        }
+        // Enable unrestricted per-service SID (S-1-5-80-...) BEFORE resolving NT SERVICE\CustCtfKeyBroker and applying store ACLs.
+        RunSc("sidtype " + ServiceName + " unrestricted", true);
+        RunSc("config " + ServiceName + " obj= \"" + ServiceAccountName + "\"", true);
+        RunSc("privs " + ServiceName + " SeChangeNotifyPrivilege", true);
+        RunSc("description " + ServiceName + " \"CUST CTF isolated low-privilege API key broker and HTTPS model proxy.\"", false);
+
+        var serviceAcct = new NTAccount(ServiceAccountName);
+        var serviceSid = (SecurityIdentifier)serviceAcct.Translate(typeof(SecurityIdentifier));
+
+        // 3. Create & lock %ProgramData%\CUSTCTF\KeyBroker (exclusive to SYSTEM, Administrators, and NT SERVICE\CustCtfKeyBroker).
+        string programDataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CUSTCTF");
+        string storeDir = Path.Combine(programDataRoot, "KeyBroker");
+        Directory.CreateDirectory(programDataRoot);
+        Directory.CreateDirectory(storeDir);
+        HardenBrokerStoreAcl(storeDir, serviceSid);
+
+        // 4. Write admin-protected broker-config.json pinning the verified client & bridge SHA-256 hashes.
+        string bridgeSha = ComputeSha256(brokerExe);
+        string clientSha = ComputeSha256(clientExe);
+        string configJson = "{\n"
+            + "  \"allowedBridgeExe\": \"" + EscapeJson(brokerExe) + "\",\n"
+            + "  \"allowedBridgeSha256\": \"" + bridgeSha + "\",\n"
+            + "  \"allowedClientExe\": \"" + EscapeJson(clientExe) + "\",\n"
+            + "  \"allowedClientSha256\": \"" + clientSha + "\",\n"
+            + "  \"allowLoopbackHttp\": false\n"
+            + "}\n";
+        File.WriteAllText(Path.Combine(storeDir, "broker-config.json"), configJson, new UTF8Encoding(false));
+
+        // 5. Start the service and verify it reaches Running state.
+        RunSc("start " + ServiceName, true);
+        using (var sc = new ServiceController(ServiceName))
+        {
+            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+        }
+    }
+
+    static void HardenInstallDirectoryAcl(string installDir)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        const InheritanceFlags InheritAll = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+
+        var ds = new DirectorySecurity();
+        ds.SetAccessRuleProtection(true, false);
+        ds.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        ds.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        ds.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        Directory.SetAccessControl(installDir, ds);
+        ResetChildAclInheritanceRecursive(installDir);
+    }
+
+    static void ResetChildAclInheritanceRecursive(string rootDir)
+    {
+        foreach (string file in Directory.GetFiles(rootDir))
+        {
+            var fs = File.GetAccessControl(file, AccessControlSections.Access);
+            if (fs.AreAccessRulesProtected)
+            {
+                fs.SetAccessRuleProtection(false, false);
+            }
+            AuthorizationRuleCollection explicitRules = fs.GetAccessRules(true, false, typeof(SecurityIdentifier));
+            foreach (FileSystemAccessRule rule in explicitRules)
+            {
+                fs.RemoveAccessRuleSpecific(rule);
+            }
+            File.SetAccessControl(file, fs);
+        }
+        foreach (string sub in Directory.GetDirectories(rootDir))
+        {
+            var subSec = Directory.GetAccessControl(sub, AccessControlSections.Access);
+            if (subSec.AreAccessRulesProtected)
+            {
+                subSec.SetAccessRuleProtection(false, false);
+            }
+            AuthorizationRuleCollection explicitRules = subSec.GetAccessRules(true, false, typeof(SecurityIdentifier));
+            foreach (FileSystemAccessRule rule in explicitRules)
+            {
+                subSec.RemoveAccessRuleSpecific(rule);
+            }
+            Directory.SetAccessControl(sub, subSec);
+            ResetChildAclInheritanceRecursive(sub);
+        }
+    }
+
+    static void HardenBrokerStoreAcl(string storeDir, SecurityIdentifier serviceSid)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        const InheritanceFlags InheritAll = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+
+        var ds = new DirectorySecurity();
+        ds.SetAccessRuleProtection(true, false);
+        ds.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        ds.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        ds.AddAccessRule(new FileSystemAccessRule(serviceSid, FileSystemRights.FullControl, InheritAll, PropagationFlags.None, AccessControlType.Allow));
+        Directory.SetAccessControl(storeDir, ds);
+        ResetChildAclInheritanceRecursive(storeDir);
+    }
+
+    static void StopServiceIfRunning(string serviceName)
+    {
+        try
+        {
+            using (var sc = new ServiceController(serviceName))
+            {
+                if (sc.Status != ServiceControllerStatus.Stopped && sc.Status != ServiceControllerStatus.StopPending)
+                {
+                    sc.Stop();
+                }
+                sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15));
+            }
+            Thread.Sleep(400);
+        }
+        catch { }
+    }
+
+    static void StopAndDeleteBrokerService()
+    {
+        StopServiceIfRunning(ServiceName);
+        RunSc("delete " + ServiceName, true);
+    }
+
+    static void RunSc(string arguments, bool throwOnError)
+    {
+        var psi = new ProcessStartInfo("sc.exe", arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using (var proc = Process.Start(psi))
+        {
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit(20000);
+            if (throwOnError && proc.ExitCode != 0)
+            {
+                throw new Exception("系统服务配置命令失败（sc.exe " + arguments + "，退出码 " + proc.ExitCode + "）：\n" + stdout + "\n" + stderr);
+            }
+        }
+    }
+
+    static string ComputeSha256(string filePath)
+    {
+        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(stream);
+            var sb = new StringBuilder(hash.Length * 2);
+            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    static string EscapeJson(string s)
+    {
+        return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 
     public static void LaunchApp(string exePath, string workDir)
@@ -298,7 +755,6 @@ sealed class HeroBanner : Panel
             g.FillRectangle(bg, rect);
         }
 
-        // Subtle ambient sapphire glow at top-left
         using (var glowPath = new GraphicsPath())
         {
             glowPath.AddEllipse(-60, -70, 340, 220);
@@ -310,7 +766,6 @@ sealed class HeroBanner : Panel
             }
         }
 
-        // Emblem rounded card
         var badgeRect = new Rectangle(24, 21, 74, 74);
         using (var badgePath = UiDraw.RoundedRect(badgeRect, 18))
         using (var badgeFill = new SolidBrush(Color.FromArgb(24, 32, 45)))
@@ -326,7 +781,6 @@ sealed class HeroBanner : Panel
             g.DrawImage(emblem, new Rectangle(30, 27, 62, 62));
         }
 
-        // Brand title: CUST + smaller CTF badge
         using (var custFont = new Font("Microsoft YaHei UI", 18.5f, FontStyle.Bold))
         using (var ctfFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
         using (var subFont = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Regular))
@@ -340,7 +794,6 @@ sealed class HeroBanner : Panel
             g.DrawString("CUST", custFont, whiteBrush, titleX, titleY);
             SizeF custSize = g.MeasureString("CUST", custFont);
 
-            // Smaller CTF pill next to CUST
             var pillRect = new Rectangle((int)(titleX + custSize.Width + 2), 25, 44, 22);
             using (var pillPath = UiDraw.RoundedRect(pillRect, 6))
             using (var pillFill = new SolidBrush(Color.FromArgb(22, 44, 74)))
@@ -352,7 +805,6 @@ sealed class HeroBanner : Panel
             var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.DrawString("CTF", ctfFont, accentBrush, pillRect, sfCenter);
 
-            // Version pill on far right
             var verRect = new Rectangle(rect.Width - 82, 24, 58, 22);
             using (var verPath = UiDraw.RoundedRect(verRect, 6))
             using (var verFill = new SolidBrush(Color.FromArgb(25, 33, 46)))
@@ -365,8 +817,7 @@ sealed class HeroBanner : Panel
 
             g.DrawString("长春理工大学 · 独立 CTF 智能解题工作台", subFont, subBrush, 114f, 54f);
 
-            // Feature tags row
-            string[] tags = new string[] { "内置离线沙盒", "28 项专精工具", "本地凭据加密" };
+            string[] tags = new string[] { "本机授权执行", "27 项专精工具", "可选独立密钥服务" };
             int tx = 114;
             foreach (string tag in tags)
             {
@@ -420,14 +871,14 @@ sealed class ModernProgressBar : Control
     bool indeterminate;
     bool completed;
     int pulseOffset;
-    readonly Timer pulseTimer;
+    readonly System.Windows.Forms.Timer pulseTimer;
 
     public ModernProgressBar()
     {
         DoubleBuffered = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         Height = 10;
-        pulseTimer = new Timer { Interval = 45 };
+        pulseTimer = new System.Windows.Forms.Timer { Interval = 45 };
         pulseTimer.Tick += delegate
         {
             pulseOffset = (pulseOffset + 12) % Math.Max(120, Width + 120);
@@ -501,6 +952,8 @@ sealed class ModernProgressBar : Control
 
 sealed class InstallForm : Form
 {
+    readonly string perUserDir;
+    readonly string protectedDir;
     readonly TextBox pathBox;
     readonly Button browseButton;
     readonly Button installButton;
@@ -508,6 +961,8 @@ sealed class InstallForm : Form
     readonly CheckBox desktopCheck;
     readonly CheckBox startMenuCheck;
     readonly CheckBox launchCheck;
+    readonly CheckBox brokerCheck;
+    readonly Label footerNote;
     readonly ModernProgressBar bar;
     readonly Label statusLabel;
     readonly Label percentLabel;
@@ -537,12 +992,15 @@ sealed class InstallForm : Form
         return null;
     }
 
-    public InstallForm(string targetDir)
+    public InstallForm(string defaultPerUserDir, string defaultProtectedDir, bool initialBrokerChecked)
     {
+        perUserDir = defaultPerUserDir;
+        protectedDir = defaultProtectedDir;
+
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.None;
         Text = "CUST CTF 安装程序";
-        ClientSize = new Size(640, 444);
+        ClientSize = new Size(640, 480);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -562,13 +1020,13 @@ sealed class InstallForm : Form
 
         var card = new CardPanel
         {
-            Left = 24, Top = 134, Width = 592, Height = 166,
+            Left = 24, Top = 132, Width = 592, Height = 202,
         };
 
         var pathTitle = new Label
         {
             Text = "安装目录",
-            Left = 18, Top = 15, Width = 140, Height = 20,
+            Left = 18, Top = 14, Width = 140, Height = 20,
             Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(226, 232, 240),
             BackColor = Color.Transparent,
@@ -576,7 +1034,7 @@ sealed class InstallForm : Form
 
         var inputWrap = new Panel
         {
-            Left = 18, Top = 40, Width = 460, Height = 32,
+            Left = 18, Top = 38, Width = 460, Height = 32,
             BackColor = Color.FromArgb(14, 19, 27),
         };
         inputWrap.Paint += delegate(object s, PaintEventArgs pe)
@@ -590,7 +1048,7 @@ sealed class InstallForm : Form
         pathBox = new TextBox
         {
             Left = 10, Top = 7, Width = 440,
-            Text = targetDir,
+            Text = initialBrokerChecked ? protectedDir : perUserDir,
             BorderStyle = BorderStyle.None,
             BackColor = Color.FromArgb(14, 19, 27),
             ForeColor = Color.FromArgb(241, 245, 249),
@@ -600,7 +1058,7 @@ sealed class InstallForm : Form
 
         browseButton = new Button
         {
-            Left = 486, Top = 40, Width = 88, Height = 32,
+            Left = 486, Top = 38, Width = 88, Height = 32,
             Text = "浏览目录…",
             BackColor = Color.FromArgb(32, 42, 57),
             ForeColor = Color.FromArgb(226, 232, 240),
@@ -614,7 +1072,7 @@ sealed class InstallForm : Form
 
         var hint = new Label
         {
-            Left = 18, Top = 80, Width = 556, Height = 20,
+            Left = 18, Top = 77, Width = 556, Height = 20,
             Text = "安全保护：若选择非空文件夹，会自动安装到其下 CUSTCTF 子目录，绝不删除或覆盖其他文件。",
             Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Regular),
             ForeColor = Color.FromArgb(128, 142, 163),
@@ -623,13 +1081,13 @@ sealed class InstallForm : Form
 
         var divider = new Panel
         {
-            Left = 18, Top = 108, Width = 556, Height = 1,
+            Left = 18, Top = 104, Width = 556, Height = 1,
             BackColor = Color.FromArgb(34, 45, 62),
         };
 
         desktopCheck = new CheckBox
         {
-            Left = 18, Top = 122, Width = 172, Height = 26,
+            Left = 18, Top = 116, Width = 172, Height = 26,
             Text = "创建桌面快捷方式",
             Checked = true,
             ForeColor = Color.FromArgb(215, 224, 236),
@@ -638,7 +1096,7 @@ sealed class InstallForm : Form
         };
         startMenuCheck = new CheckBox
         {
-            Left = 198, Top = 122, Width = 166, Height = 26,
+            Left = 198, Top = 116, Width = 166, Height = 26,
             Text = "添加到开始菜单",
             Checked = true,
             ForeColor = Color.FromArgb(215, 224, 236),
@@ -647,27 +1105,39 @@ sealed class InstallForm : Form
         };
         launchCheck = new CheckBox
         {
-            Left = 372, Top = 122, Width = 206, Height = 26,
+            Left = 372, Top = 116, Width = 206, Height = 26,
             Text = "安装完成后启动 CUST CTF",
-            Checked = true,
+            Checked = !InstallerProgram.IsAdministrator(),
+            Enabled = !InstallerProgram.IsAdministrator(),
             ForeColor = Color.FromArgb(215, 224, 236),
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand,
         };
 
+        brokerCheck = new CheckBox
+        {
+            Left = 18, Top = 152, Width = 556, Height = 28,
+            Text = "启用独立低权限密钥托管服务（API Key 重启免重输且兼容本机执行 · 需管理员权限）",
+            Checked = initialBrokerChecked,
+            ForeColor = Color.FromArgb(148, 204, 255),
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand,
+        };
+        brokerCheck.CheckedChanged += OnBrokerCheckedChanged;
+
         card.Controls.AddRange(new Control[] {
-            pathTitle, inputWrap, browseButton, hint, divider, desktopCheck, startMenuCheck, launchCheck,
+            pathTitle, inputWrap, browseButton, hint, divider, desktopCheck, startMenuCheck, launchCheck, brokerCheck,
         });
 
         statusLabel = new Label
         {
-            Left = 24, Top = 316, Width = 490, Height = 22,
+            Left = 24, Top = 350, Width = 490, Height = 22,
             Text = "准备就绪，点击「立即安装」开始部署 CUST CTF。",
             ForeColor = Color.FromArgb(160, 174, 194),
         };
         percentLabel = new Label
         {
-            Left = 520, Top = 316, Width = 96, Height = 22,
+            Left = 520, Top = 350, Width = 96, Height = 22,
             Text = "待安装",
             TextAlign = ContentAlignment.TopRight,
             Font = new Font("Consolas", 9.5f, FontStyle.Bold),
@@ -675,12 +1145,12 @@ sealed class InstallForm : Form
         };
         bar = new ModernProgressBar
         {
-            Left = 24, Top = 344, Width = 592, Height = 10,
+            Left = 24, Top = 378, Width = 592, Height = 10,
         };
 
         var footer = new Panel
         {
-            Left = 0, Top = 382, Width = 640, Height = 62,
+            Left = 0, Top = 418, Width = 640, Height = 62,
             BackColor = Color.FromArgb(17, 22, 30),
         };
         footer.Paint += delegate(object s, PaintEventArgs pe)
@@ -691,11 +1161,13 @@ sealed class InstallForm : Form
             }
         };
 
-        var footerNote = new Label
+        footerNote = new Label
         {
-            Left = 24, Top = 21, Width = 320, Height = 22,
-            Text = "无需管理员权限 · 本地数据独立存储",
-            Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular),
+            Left = 24, Top = 21, Width = 330, Height = 22,
+            Text = initialBrokerChecked
+                ? "需管理员权限（UAC）保护安装目录与服务账户"
+                : "默认普通用户安装（无需管理员权限） · 数据独立存储",
+            Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Regular),
             ForeColor = Color.FromArgb(110, 124, 145),
             BackColor = Color.Transparent,
         };
@@ -733,6 +1205,33 @@ sealed class InstallForm : Form
         Controls.AddRange(new Control[] {
             hero, card, statusLabel, percentLabel, bar, footer,
         });
+    }
+
+    void OnBrokerCheckedChanged(object sender, EventArgs e)
+    {
+        if (brokerCheck.Checked)
+        {
+            if (string.Equals(pathBox.Text.Trim(), perUserDir, StringComparison.OrdinalIgnoreCase))
+            {
+                pathBox.Text = protectedDir;
+            }
+            footerNote.Text = "需管理员权限（UAC）保护安装目录与服务账户";
+            launchCheck.Checked = false;
+            launchCheck.Enabled = false;
+        }
+        else
+        {
+            if (string.Equals(pathBox.Text.Trim(), protectedDir, StringComparison.OrdinalIgnoreCase))
+            {
+                pathBox.Text = perUserDir;
+            }
+            footerNote.Text = "默认普通用户安装（无需管理员权限） · 数据独立存储";
+            if (!InstallerProgram.IsAdministrator())
+            {
+                launchCheck.Enabled = true;
+                launchCheck.Checked = true;
+            }
+        }
     }
 
     public void RenderPreview(string outputPath)
@@ -795,15 +1294,19 @@ sealed class InstallForm : Form
         pathBox.Enabled = enabled;
         desktopCheck.Enabled = enabled;
         startMenuCheck.Enabled = enabled;
-        launchCheck.Enabled = enabled;
+        brokerCheck.Enabled = enabled;
+        launchCheck.Enabled = enabled && !brokerCheck.Checked && !InstallerProgram.IsAdministrator();
     }
 
     async void OnInstall(object sender, EventArgs e)
     {
         if (finished)
         {
-            string exe = Path.Combine(installedTarget, InstallerProgram.ExeName);
-            if (File.Exists(exe)) InstallerProgram.LaunchApp(exe, installedTarget);
+            if (!InstallerProgram.IsAdministrator())
+            {
+                string exe = Path.Combine(installedTarget, InstallerProgram.ExeName);
+                if (File.Exists(exe)) InstallerProgram.LaunchApp(exe, installedTarget);
+            }
             Close();
             return;
         }
@@ -815,8 +1318,44 @@ sealed class InstallForm : Form
             return;
         }
 
+        bool wantBroker = brokerCheck.Checked;
         string target = InstallerProgram.ResolveInstallDir(requested);
         pathBox.Text = target;
+
+        if (wantBroker && !InstallerProgram.IsAdministrator())
+        {
+            DialogResult confirmElevate = MessageBox.Show(
+                this,
+                "启用独立低权限密钥托管服务需要 Windows 管理员权限（UAC）：\n\n"
+                + "1. 将程序部署至受管理员保护的只读目录（" + target + "），防止同用户进程篡改客户端与服务程序；\n"
+                + "2. 注册并启动低权限虚拟服务账户 NT SERVICE\\CustCtfKeyBroker；\n"
+                + "3. 创建专属加密凭据目录 %ProgramData%\\CUSTCTF\\KeyBroker 并锁定访问控制列表（ACL）。\n\n"
+                + "若不授权管理员权限，也可取消勾选该项以普通用户模式安装（仍支持「仅本次使用」临时密钥）。\n是否现在申请管理员权限继续安装？",
+                "CUST CTF 权限说明",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (confirmElevate != DialogResult.Yes) return;
+
+            try
+            {
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                var args = new StringBuilder("/INSTALLBROKER \"/DIR=" + target + "\"");
+                if (!desktopCheck.Checked && !startMenuCheck.Checked) args.Append(" /NOSHORTCUT");
+                var psi = new ProcessStartInfo(selfExe, args.ToString())
+                {
+                    Verb = "runas",
+                    UseShellExecute = true,
+                };
+                Process.Start(psi);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "未获得管理员权限，已取消安装独立密钥服务：\n" + ex.Message, "CUST CTF 安装提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            return;
+        }
+
         SetInputsEnabled(false);
         bar.SetState(2, false);
         statusLabel.ForeColor = Color.FromArgb(160, 174, 194);
@@ -828,7 +1367,7 @@ sealed class InstallForm : Form
         {
             bool makeDesktop = desktopCheck.Checked;
             bool makeStartMenu = startMenuCheck.Checked;
-            bool autoLaunch = launchCheck.Checked;
+            bool autoLaunch = launchCheck.Checked && !wantBroker && !InstallerProgram.IsAdministrator();
             await Task.Run(delegate
             {
                 InstallerProgram.Install(
@@ -837,7 +1376,8 @@ sealed class InstallForm : Form
                     makeStartMenu,
                     autoLaunch,
                     progress,
-                    makeDesktop || makeStartMenu);
+                    makeDesktop || makeStartMenu,
+                    wantBroker);
             });
 
             installedTarget = target;
@@ -847,7 +1387,7 @@ sealed class InstallForm : Form
             percentLabel.Text = "100%";
             statusLabel.ForeColor = Color.FromArgb(63, 210, 152);
 
-            if (launchCheck.Checked)
+            if (autoLaunch)
             {
                 statusLabel.Text = "安装完成，正在启动 CUST CTF…";
                 await Task.Delay(550);
@@ -855,13 +1395,26 @@ sealed class InstallForm : Form
                 return;
             }
 
-            statusLabel.Text = "安装完成 · 目录：" + target;
-            closeButton.Text = "完成";
-            closeButton.Enabled = true;
-            installButton.Text = "立即启动 CUST CTF";
-            installButton.BackColor = Color.FromArgb(18, 138, 96);
-            installButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(24, 158, 110);
-            installButton.Enabled = true;
+            if (InstallerProgram.IsAdministrator())
+            {
+                statusLabel.Text = "安装与独立密钥服务就绪 · 请从桌面或开始菜单以普通用户启动 CUST CTF";
+                closeButton.Text = "完成";
+                closeButton.Enabled = true;
+                installButton.Text = "完成并退出";
+                installButton.BackColor = Color.FromArgb(18, 138, 96);
+                installButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(24, 158, 110);
+                installButton.Enabled = true;
+            }
+            else
+            {
+                statusLabel.Text = "安装完成 · 目录：" + target;
+                closeButton.Text = "完成";
+                closeButton.Enabled = true;
+                installButton.Text = "立即启动 CUST CTF";
+                installButton.BackColor = Color.FromArgb(18, 138, 96);
+                installButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(24, 158, 110);
+                installButton.Enabled = true;
+            }
         }
         catch (Exception ex)
         {

@@ -1,7 +1,7 @@
 {
   "name": "vanguard-ctf-standalone",
   "productName": "CUST CTF",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "private": true,
   "type": "module",
   "description": "Standalone CTF agent workbench forked from vanguard-ctf-dsh; replaces the DSH runtime with its own host.",
@@ -15,6 +15,7 @@
     "build": "npm run build:web",
     "test:catalog": "node host/mock/model-catalog-test.mjs",
     "test:session-key": "node host/mock/session-key-test.mjs",
+    "test:key-broker": "node host/mock/key-broker-test.mjs",
     "test:stability": "node host/mock/stability-suite.mjs",
     "test:budget": "node host/mock/budget-test.mjs",
     "test:reliability": "node host/mock/reliability-test.mjs",

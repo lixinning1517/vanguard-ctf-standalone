@@ -3,7 +3,7 @@ name: Build and verify CUST CTF Windows installer
 "on":
   push:
     branches:
-      - checkpoints/v0.5.4
+      - checkpoints/v0.5.5
     paths:
       - "installer/**"
       - "scripts/**"
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   windows-installer:
-    name: Build CUST-CTF-Setup-0.5.4.exe and run installed E2E smoke
+    name: Build CUST-CTF-Setup-0.5.5.exe and verify installer + Key Broker service E2E
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -80,25 +80,28 @@ jobs:
           Remove-Item -LiteralPath $oldSetup, $oldZip -Force -ErrorAction SilentlyContinue
           if (!(Test-Path -LiteralPath 'runtime\python\python.exe')) { throw 'runtime\python\python.exe missing' }
 
-      - name: Build portable folder and CUST-CTF-Setup-0.5.4.exe
+      - name: Build portable folder and CUST-CTF-Setup-0.5.5.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           try {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1
             if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 exited with code $LASTEXITCODE" }
+            if (!(Test-Path -LiteralPath 'release\CUSTCTF\CustCtfKeyBroker.exe')) {
+              throw 'CustCtfKeyBroker.exe missing from portable output'
+            }
           } catch {
             $msg = ($_.Exception.Message -replace '[\r\n]+', ' | ')
             Write-Host "::error title=BuildInstallerFailed::$msg"
             throw
           }
 
-      - name: Capture installer UI preview and verify silent installation + Electron E2E
+      - name: Capture installer UI preview and verify default per-user silent installation + Electron E2E
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.4.exe').Path
+            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.5.exe').Path
             $pProc = Start-Process -FilePath $setup -ArgumentList @("/PREVIEW=$PWD\dist\installer-ui-preview.png") -Wait -PassThru
             if ($pProc.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'dist\installer-ui-preview.png')) {
               throw "installer-ui-preview.png generation failed (exit $($pProc.ExitCode))"
@@ -111,6 +114,9 @@ jobs:
             $proc = Start-Process -FilePath $setup -ArgumentList @('/S', "/DIR=$parentDir", '/NOSHORTCUT') -Wait -PassThru
             if ($proc.ExitCode -ne 0) { throw "Silent installer exited with $($proc.ExitCode)" }
 
+            if (Get-Service -Name 'CustCtfKeyBroker' -ErrorAction SilentlyContinue) {
+              throw 'Default per-user silent install unexpectedly registered CustCtfKeyBroker service'
+            }
             if (!(Test-Path -LiteralPath (Join-Path $parentDir 'user-keep.txt'))) {
               throw 'User file in parent directory was unexpectedly touched'
             }
@@ -138,13 +144,109 @@ jobs:
             throw
           }
 
+      - name: Verify independent low-privilege CustCtfKeyBroker service install, restart, persistence, clear and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = $null
+          $pfxFile = Join-Path $env:RUNNER_TEMP ('cust-loopback-' + [Guid]::NewGuid().ToString('N') + '.pfx')
+          $pfxPass = [Guid]::NewGuid().ToString('N')
+          $protectedTarget = 'C:\Program Files\CUSTCTF'
+          $storeDir = 'C:\ProgramData\CUSTCTF\KeyBroker'
+          try {
+            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.5.exe').Path
+
+            # 1. Install into protected Program Files with independent NT SERVICE\CustCtfKeyBroker
+            $installProc = Start-Process -FilePath $setup -ArgumentList @('/S', '/INSTALLBROKER', '/NOSHORTCUT') -Wait -PassThru
+            if ($installProc.ExitCode -ne 0) {
+              throw "Elevated /INSTALLBROKER failed with exit code $($installProc.ExitCode)"
+            }
+
+            $svc = Get-Service -Name 'CustCtfKeyBroker' -ErrorAction Stop
+            if ($svc.Status -ne 'Running') { throw "CustCtfKeyBroker status is $($svc.Status)" }
+            $wmiSvc = Get-CimInstance Win32_Service -Filter "Name='CustCtfKeyBroker'"
+            if ($wmiSvc.StartName -ne 'NT SERVICE\CustCtfKeyBroker') {
+              throw "Unexpected service StartName: $($wmiSvc.StartName)"
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $storeDir 'master.key.dpapi'))) {
+              Start-Sleep -Seconds 1
+            }
+            if (Test-Path -LiteralPath (Join-Path $storeDir 'master.key')) {
+              throw 'Unsealed plaintext master.key must never exist'
+            }
+
+            # Verify ACLs: Users have no access to KeyBroker store and no write access to Program Files\CUSTCTF
+            $storeAcl = Get-Acl -LiteralPath $storeDir
+            if (-not $storeAcl.AreAccessRulesProtected) { throw 'KeyBroker store ACL inheritance was not disabled' }
+            foreach ($rule in $storeAcl.Access) {
+              if ($rule.IdentityReference.Value -match 'Users|Everyone|Authenticated Users') {
+                throw "Unexpected store ACL rule for $($rule.IdentityReference.Value)"
+              }
+            }
+
+            # 2. Create temporary self-signed 127.0.0.1 TLS certificate for synthetic local HTTPS provider test
+            $cert = New-SelfSignedCertificate -DnsName 'localhost' `
+              -TextExtension @('2.5.29.17={text}DNS=localhost&IPAddress=127.0.0.1') `
+              -CertStoreLocation 'Cert:\LocalMachine\My' -NotAfter (Get-Date).AddHours(2)
+            $secPass = ConvertTo-SecureString -String $pfxPass -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfxFile -Password $secPass | Out-Null
+            $rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+            $rootStore.Open('ReadWrite')
+            $rootStore.Add($cert)
+            $rootStore.Close()
+
+            $env:CUSTCTF_INSTALLED_DIR = $protectedTarget
+            $env:CUSTCTF_TEST_PFX = $pfxFile
+            $env:CUSTCTF_TEST_PFX_PASSWORD = $pfxPass
+            & node host\mock\windows-broker-ci-e2e.mjs
+            if ($LASTEXITCODE -ne 0) {
+              throw "windows-broker-ci-e2e.mjs failed ($LASTEXITCODE)"
+            }
+
+            # 3. Verify clean uninstallation of service, protected binaries, and broker credential store
+            $uninstaller = Join-Path $protectedTarget 'Uninstall-CUSTCTF.exe'
+            if (!(Test-Path -LiteralPath $uninstaller)) {
+              throw "Uninstaller missing at $uninstaller"
+            }
+            $unProc = Start-Process -FilePath $uninstaller -ArgumentList @('/S', '/UNINSTALL', '/PURGEBROKERDATA') -Wait -PassThru
+            if ($unProc.ExitCode -ne 0) {
+              throw "Silent uninstaller exited with $($unProc.ExitCode)"
+            }
+            if (Get-Service -Name 'CustCtfKeyBroker' -ErrorAction SilentlyContinue) {
+              throw 'CustCtfKeyBroker service still exists after /UNINSTALL'
+            }
+            if (Test-Path -LiteralPath $storeDir) {
+              throw 'KeyBroker store directory still exists after /PURGEBROKERDATA'
+            }
+            if (Test-Path -LiteralPath (Join-Path $protectedTarget 'CUSTCTF.exe')) {
+              throw 'Installed CUSTCTF.exe still exists after /UNINSTALL'
+            }
+          } finally {
+            if ($null -ne $cert) {
+              try {
+                $rs = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+                $rs.Open('ReadWrite')
+                $rs.Remove($cert)
+                $rs.Close()
+              } catch {}
+              Remove-Item -LiteralPath "Cert:\LocalMachine\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $pfxFile -Force -ErrorAction SilentlyContinue
+            if (Get-Service -Name 'CustCtfKeyBroker' -ErrorAction SilentlyContinue) {
+              & sc.exe stop CustCtfKeyBroker | Out-Null
+              & sc.exe delete CustCtfKeyBroker | Out-Null
+            }
+            Remove-Item -LiteralPath $protectedTarget -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath 'C:\ProgramData\CUSTCTF' -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: cust-ctf-windows-installer
           path: |
-            dist/CUST-CTF-Setup-0.5.4.exe
-            dist/CUST-CTF-Setup-0.5.4.exe.sha256
+            dist/CUST-CTF-Setup-0.5.5.exe
+            dist/CUST-CTF-Setup-0.5.5.exe.sha256
             dist/installer-ui-preview.png
             dist/windows-installed-electron.png
           if-no-files-found: error
