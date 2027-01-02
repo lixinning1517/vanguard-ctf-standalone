@@ -278,6 +278,8 @@ export async function startHost(options = {}) {
     return {
       default: llm.currentSelection(),
       limits: llm.config.limits,
+      localAuthorized: Boolean(context.sandbox?.sandboxStatus?.().localAuthorized),
+      savedCredentialsPresent: Boolean(context.sandbox?.localCredentialsBlocked?.()),
       providers: llm.listProviders().map(item => {
         const provider = llm.provider(item.id)
         return {
@@ -286,7 +288,9 @@ export async function startHost(options = {}) {
           baseURL: provider.baseURL,
           apiKeyEnv: provider.apiKeyEnv,
           hasKey: Boolean(llm.apiKey(provider)),
-          keySource: provider.apiKey ? 'saved' : llm.apiKey(provider) ? 'environment' : 'none',
+          hasSavedKey: Boolean(String(provider.apiKey || '').trim()),
+          hasSessionKey: llm.hasSessionKey(provider),
+          keySource: llm.keySource(provider),
           models: (provider.models || []).map(model => ({ id: model.id, name: model.name || model.id })),
         }
       }),
@@ -628,11 +632,23 @@ export async function startHost(options = {}) {
             next.limits = normalizeLimits({ ...next.limits, ...body.limits })
           }
           const changed = []
+          const sessionOps = []
           const providers = Array.isArray(body.providers) ? body.providers : []
           for (const item of providers) {
             if (!item || typeof item.id !== 'string') continue
             const target = next.providers.find(p => p.id === item.id)
             if (!target) continue
+            const persistentKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : ''
+            const ephemeralKey = typeof item.sessionKey === 'string' ? item.sessionKey.trim() : ''
+            if (persistentKey && ephemeralKey) {
+              throw new Error('同一个供应商不能同时设置永久保存与仅本次使用的密钥')
+            }
+            if (persistentKey && item.clearKey === true) {
+              throw new Error('不能同时填写并清除已保存的密钥')
+            }
+            if (ephemeralKey && item.clearSessionKey === true) {
+              throw new Error('不能同时填写并清除仅本次使用的密钥')
+            }
             const address = typeof item.baseURL === 'string' && item.baseURL.trim()
             if (item.baseURL !== undefined && !address && target.baseURL) throw new Error('请填写完整的模型地址')
             const addressChanged = address && address !== target.baseURL
@@ -646,12 +662,22 @@ export async function startHost(options = {}) {
               target.baseURL = address
               target.apiKey = ''
               target.apiKeyEnv = ''
+              sessionOps.push({ action: 'clear', id: target.id })
             }
-            if (typeof item.apiKey === 'string' && item.apiKey.trim()) {
-              if (context.sandbox.localAuthorized) throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。如需保存，请重启应用并保持本机执行未授权。')
-              target.apiKey = item.apiKey.trim()
+            if (persistentKey) {
+              if (context.sandbox.localAuthorized) {
+                throw new Error('已授权本地执行，本次运行不能将密钥写入磁盘。请选择「仅本次使用」，或重启应用并保持本机执行未授权后再保存到本机。')
+              }
+              target.apiKey = persistentKey
+              sessionOps.push({ action: 'clear', id: target.id })
             }
             if (item.clearKey === true) target.apiKey = ''
+            if (item.clearSessionKey === true) sessionOps.push({ action: 'clear', id: target.id })
+            if (ephemeralKey) {
+              if (!target.baseURL) throw new Error('请先填写完整的模型地址，再设置仅本次使用的密钥')
+              parseProviderBaseUrl(target.baseURL)
+              sessionOps.push({ action: 'set', id: target.id, baseURL: target.baseURL, apiKey: ephemeralKey })
+            }
             if (Array.isArray(item.models)) {
               const models = item.models
                 .map(value => (typeof value === 'string'
@@ -661,7 +687,7 @@ export async function startHost(options = {}) {
               if (models.length) target.models = models
             }
             // Allow an unused custom slot, but validate even unchanged URLs from older settings.
-            if (!addressChanged && (target.baseURL || target.apiKey || target.models.length)) {
+            if (!addressChanged && (target.baseURL || target.apiKey || ephemeralKey || target.models.length)) {
               parseProviderBaseUrl(target.baseURL)
             }
           }
@@ -675,9 +701,16 @@ export async function startHost(options = {}) {
               next.default = { provider, model }
             }
           }
-          saveConfig(home, next, options.vault)
-          llm.config = next
-          llm.defaultSelection = { ...next.default }
+          const diskChanged = JSON.stringify(next) !== JSON.stringify(llm.config)
+          if (diskChanged) {
+            saveConfig(home, next, options.vault)
+            llm.config = next
+            llm.defaultSelection = { ...next.default }
+          }
+          for (const op of sessionOps) {
+            if (op.action === 'clear') llm.clearSessionKey(op.id)
+            else if (op.action === 'set') llm.setSessionKey(op.id, op.baseURL, op.apiKey)
+          }
           if (changed.length) {
             try {
               fs.appendFileSync(path.join(logDir, 'provider-changes.jsonl'), JSON.stringify({ at: new Date().toISOString(), changed }) + '\n')

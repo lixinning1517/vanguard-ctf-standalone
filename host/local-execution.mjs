@@ -17,17 +17,21 @@ export class LocalPermissions {
     this.localAuthorized = true
   }
 
+  localCredentialsBlocked() {
+    const file = path.join(this.home, 'providers.json')
+    try {
+      const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+      return !(Array.isArray(config.providers) && config.providers.every(p => !p.apiKey && !p.sealedKey))
+    } catch (error) {
+      return error.code !== 'ENOENT'
+    }
+  }
+
   checkLocalConfig() {
     // A shell running as the user can read any plaintext credentials on disk.
     // Refuse local execution even with consent if our config contains a key.
-    const file = path.join(this.home, 'providers.json')
-    let safe = false
-    try {
-      const config = JSON.parse(fs.readFileSync(file, 'utf8'))
-      safe = Array.isArray(config.providers) && config.providers.every(p => !p.apiKey && !p.sealedKey)
-    } catch (error) { safe = error.code === 'ENOENT' }
-    if (!safe) {
-      throw Object.assign(new Error('providers.json 含有密钥或无法安全读取。请先检查配置。本机执行与保存密钥互斥，请使用环境变量提供密钥。'), {
+    if (this.localCredentialsBlocked()) {
+      throw Object.assign(new Error('providers.json 含有密钥或无法安全读取。本机执行与保存密钥互斥：请在「模型设置」中清除已保存的 Key 并保存，改用「仅本次使用」临时配置或环境变量后再授权本机执行。'), {
         code: 'local_credentials_present', statusCode: 403,
       })
     }
@@ -64,6 +68,10 @@ export class LocalExecution extends LocalPermissions {
   isSandboxed() { return false }
   describe() { return { ...this.info } }
   sandboxStatus() {
-    return { ...this.describe(), localAuthorized: this.info.mode === 'local' && this.localAuthorized }
+    return {
+      ...this.describe(),
+      localAuthorized: this.info.mode === 'local' && this.localAuthorized,
+      savedCredentialsPresent: this.localCredentialsBlocked(),
+    }
   }
 }

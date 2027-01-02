@@ -122,7 +122,7 @@ export default function App() {
         onOpenLegacy={() => { void openLegacy() }}
       />
       <div className="app-main">
-        <LocalExecutionBanner />
+        <LocalExecutionBanner onOpenModelSettings={() => setSettingsModal('model')} />
         {activeId && recoveryWarning ? <Alert kind="warning">{recoveryWarning}</Alert> : null}
         <div className="app-main-content">
           {fatalError && !activeId ? (

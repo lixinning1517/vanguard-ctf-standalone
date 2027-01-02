@@ -354,6 +354,7 @@ export function createHostContext({ home, vault }) {
       for (const agent of [...byId.values()]) {
         try { agent.dispose?.() } catch { /* ignore */ }
       }
+      try { llm.clearAllSessionKeys?.() } catch { /* ignore */ }
       try { context.sandbox.disposeAll?.() } catch { /* ignore */ }
     },
   }

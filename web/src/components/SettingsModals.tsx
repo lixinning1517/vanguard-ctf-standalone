@@ -85,13 +85,14 @@ function ModelChoices({ item, catalog, selected, disabled, onSelect, onAdd, onRe
 }
 
 export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
-  const { refreshSettings, refreshAll, notify } = useApp()
+  const { refreshSettings, refreshAll, refreshSandboxStatus, sandboxStatus, notify } = useApp()
   const [data, setData] = useState<ModelSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [providerId, setProviderId] = useState('')
   const [modelId, setModelId] = useState('')
   const [limits, setLimits] = useState<ModelSettings['limits'] | null>(null)
   const [keys, setKeys] = useState<Record<string, string>>({})
+  const [keyMode, setKeyMode] = useState<'session' | 'saved'>('saved')
   const [baseURLs, setBaseURLs] = useState<Record<string, string>>({})
   const [clearKeys, setClearKeys] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
@@ -111,17 +112,25 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       setProviderId(result.model.default.provider)
       setModelId(result.model.default.model)
       setBaseURLs(Object.fromEntries(result.model.providers.map(provider => [provider.id, provider.baseURL])))
+      if (result.model.localAuthorized) setKeyMode('session')
     }).catch(failure => { if (!cancelled) setError(errorMessage(failure)) }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [])
 
+  const localAuthorized = Boolean(data?.localAuthorized || sandboxStatus?.localAuthorized)
+  const effectiveKeyMode: 'session' | 'saved' = localAuthorized ? 'session' : keyMode
+  const savedKeyProviders = useMemo(
+    () => data?.providers.filter(item => (item.hasSavedKey || item.keySource === 'saved') && !clearKeys.has(item.id)) || [],
+    [data, clearKeys],
+  )
+  const hasPendingTypedKeys = Object.values(keys).some(value => Boolean(value.trim()))
   const provider = useMemo(() => data?.providers.find(item => item.id === providerId) || data?.providers[0], [data, providerId])
   const models = provider ? mergeModels(provider, catalogs[provider.id]) : []
   const dirty = Boolean(data) && (
     providerId !== data?.default.provider || modelId !== data?.default.model
     || (limits !== null && JSON.stringify(limits) !== JSON.stringify(data?.limits))
     || data?.providers.some(item => catalogs[item.id]?.replace || mergeModels(item, catalogs[item.id]).length > item.models.length)
-    || Object.values(keys).some(value => value.trim()) || clearKeys.size > 0
+    || hasPendingTypedKeys || clearKeys.size > 0
     || Object.entries(baseURLs).some(([id, value]) => value !== data?.providers.find(item => item.id === id)?.baseURL)
   )
 
@@ -183,6 +192,27 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     }
   }
 
+  async function clearSessionKeyNow(item: ProviderInfo) {
+    if (busy || testing) return
+    setSaving(true)
+    setError('')
+    setMessage('')
+    setTestResult(null)
+    try {
+      const result = await api.saveModelSettings({
+        providers: [{ id: item.id, clearSessionKey: true }],
+      })
+      setData(result.model)
+      await Promise.all([refreshSettings(), refreshAll({ quiet: true }), refreshSandboxStatus()])
+      setMessage(`已清除 ${item.name} 的本次临时 Key（主进程内存已释放）。`)
+      notify('info', `已清除 ${item.name} 的临时 Key`)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function save() {
     if (!data || busy) return
     if (data.providers.some(item => !baseURLs[item.id]?.trim() && (item.baseURL || keys[item.id]?.trim() || catalogIds(catalogs[item.id]).size))) {
@@ -190,35 +220,58 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
       return
     }
     if (!providerId || !modelId) { setError('请选择默认供应商和模型'); return }
-    if (clearKeys.has(providerId) && keys[providerId]?.trim()) { setError('不能同时填写并清除同一个供应商的 Key'); return }
+    if (data.providers.some(item => clearKeys.has(item.id) && keys[item.id]?.trim())) {
+      setError('不能同时填写并清除同一个供应商的 Key')
+      return
+    }
     setSaving(true)
     setError('')
     setMessage('')
     try {
+      const usedSessionKey = hasPendingTypedKeys && effectiveKeyMode === 'session'
+      const hadClearDiskKey = clearKeys.size > 0
       const payload = {
-        providers: data.providers.map(item => ({
-          id: item.id,
-          baseURL: baseURLs[item.id]?.trim() || item.baseURL,
-          confirmPreviousBaseURL: item.baseURL,
-          ...(catalogIds(catalogs[item.id]).size ? { models: mergeModels(item, catalogs[item.id]) } : {}),
-          ...(keys[item.id]?.trim() ? { apiKey: keys[item.id].trim() } : {}),
-          ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
-        })),
+        providers: data.providers.map(item => {
+          const typedKey = keys[item.id]?.trim()
+          return {
+            id: item.id,
+            baseURL: baseURLs[item.id]?.trim() || item.baseURL,
+            confirmPreviousBaseURL: item.baseURL,
+            ...(catalogIds(catalogs[item.id]).size ? { models: mergeModels(item, catalogs[item.id]) } : {}),
+            ...(typedKey ? (effectiveKeyMode === 'session' ? { sessionKey: typedKey } : { apiKey: typedKey }) : {}),
+            ...(clearKeys.has(item.id) ? { clearKey: true } : {}),
+          }
+        }),
         default: { provider: providerId, model: modelId },
         limits: limits ?? data.limits,
       }
       const changed = payload.providers.filter(item => item.baseURL !== item.confirmPreviousBaseURL)
       if (changed.length) {
         const changes = changed.map(item => item.id + '  ' + item.confirmPreviousBaseURL + ' → ' + item.baseURL).join('\n')
-        if (!window.confirm('确认更改模型服务地址？\n' + changes + '\n旧密钥和环境变量绑定将移除。新填写的密钥及题目内容会发送到新地址。')) return
+        if (!window.confirm('确认更改模型服务地址？\n' + changes + '\n旧密钥（含本次临时密钥）和环境变量绑定将移除。新填写的密钥及题目内容会发送到新地址。')) return
       }
       const result = await api.saveModelSettings(payload)
       setData(result.model)
       setKeyStateAfterSave(result.model)
-      await refreshSettings()
-      await refreshAll({ quiet: true })
-      setMessage('模型配置已保存，之后的会话将使用新的默认模型。')
-      notify('success', '模型配置已保存')
+      await Promise.all([refreshSettings(), refreshAll({ quiet: true }), refreshSandboxStatus()])
+      const stillBlockedByDiskKey = Boolean(
+        result.model.savedCredentialsPresent
+        || result.model.providers.some(item => item.hasSavedKey || item.keySource === 'saved'),
+      )
+      if (usedSessionKey) {
+        setMessage(
+          stillBlockedByDiskKey
+            ? '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 已在主进程内存生效，但本地磁盘仍存在已保存密钥；清除磁盘密钥后才可授权本机执行。'
+            : result.model.localAuthorized
+              ? '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 仅在主进程内存生效（未写入磁盘，重启失效），可直接测试连接或开始解题。'
+              : '模型配置已保存，之后的会话将使用新的默认模型。本次临时 Key 仅在主进程内存生效（未写入磁盘，重启失效）；下一步请在顶部点击「确认风险并允许本地执行」。',
+        )
+      } else if (hadClearDiskKey && !stillBlockedByDiskKey && !result.model.localAuthorized) {
+        setMessage('模型配置已保存，之后的会话将使用新的默认模型。已清除本地保存的密钥，下一步可选择「仅本次使用」填写临时 Key，或在顶部授权本机执行。')
+      } else {
+        setMessage('模型配置已保存，之后的会话将使用新的默认模型。')
+      }
+      notify('success', usedSessionKey ? '模型配置已保存（临时 Key 仅本次生效）' : '模型配置已保存')
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -233,6 +286,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
     setCatalogs({})
     setClearKeys(new Set())
     setBaseURLs(Object.fromEntries(next.providers.map(item => [item.id, item.baseURL])))
+    if (next.localAuthorized) setKeyMode('session')
   }
 
   async function test() {
@@ -255,7 +309,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title="模型设置"
-      description="桌面端新保存的密钥使用系统加密。环境变量只在当前进程能读取时有效。本机执行授权与保存密钥互斥。"
+      description="支持「仅本次使用」临时密钥（仅存主进程内存，兼容本机执行）与「保存到本机」（系统加密，与本机执行互斥）。"
       size="lg"
       onClose={onClose}
       dismissible={!busy}
@@ -277,6 +331,15 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           {error ? <Alert kind="error">{error}</Alert> : null}
           {message ? <Alert kind="success">{message}</Alert> : null}
           {testResult ? <Alert kind={testResult.ok ? 'success' : 'error'}>{testResult.text}</Alert> : null}
+          {savedKeyProviders.length > 0 ? (
+            <Alert kind="warning">
+              检测到本地已保存密钥（{savedKeyProviders.map(item => item.name).join('、')}）。应用不会自动删除或迁移既有密钥，当前无法授权本机执行。下一步：如需使用本机执行，请先点击对应卡片的「清除」并保存配置，再改用「仅本次使用」填写临时 Key，随后前往顶部横幅确认授权。
+            </Alert>
+          ) : data.savedCredentialsPresent ? (
+            <Alert kind="warning">
+              检测到 providers.json 仍含有密钥或无法安全读取，当前无法授权本机执行。请检查本地数据目录中的配置文件。
+            </Alert>
+          ) : null}
           <div className="form-grid two">
             <Field label="默认供应商">
               <Select value={providerId} onChange={event => chooseProvider(event.target.value)} disabled={busy}>
@@ -290,6 +353,45 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               </Select>
             </Field>
           </div>
+
+          <div className="key-mode-bar">
+            <div className="key-mode-copy">
+              <strong>新填写密钥的生效方式</strong>
+              <small>
+                {localAuthorized
+                  ? '当前已授权本机执行：本次运行禁止将密钥写入磁盘，新填写的 API Key 仅保存在主进程内存中（绑定供应商与地址，重启失效）。'
+                  : effectiveKeyMode === 'session'
+                    ? '仅保存在主进程内存中，绑定当前供应商与地址，不写入任何本地文件，重启应用后失效；保存后可授权本机执行。'
+                    : '写入本地配置文件（桌面端使用系统加密）；注意：磁盘存有密钥时无法授权本机执行，解题建议切换为「仅本次使用」。'}
+              </small>
+            </div>
+            <div className="segmented" role="group" aria-label="密钥生效方式">
+              <button
+                type="button"
+                aria-pressed={effectiveKeyMode === 'session'}
+                className={effectiveKeyMode === 'session' ? 'active' : ''}
+                disabled={busy}
+                onClick={() => setKeyMode('session')}
+              >
+                <span>仅本次使用</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveKeyMode === 'saved'}
+                className={effectiveKeyMode === 'saved' ? 'active' : ''}
+                disabled={busy || localAuthorized}
+                title={localAuthorized ? '已授权本机执行，本次运行禁止将密钥写入磁盘' : undefined}
+                onClick={() => setKeyMode('saved')}
+              >
+                <span>保存到本机</span>
+              </button>
+            </div>
+          </div>
+          {!localAuthorized && hasPendingTypedKeys && effectiveKeyMode === 'saved' ? (
+            <Alert kind="warning" action={<Button size="sm" variant="secondary" disabled={busy} onClick={() => setKeyMode('session')}>改为仅本次使用</Button>}>
+              当前选择「保存到本机」：密钥写入磁盘后将无法授权本机执行。若准备在本机运行解题任务，请切换为「仅本次使用」。
+            </Alert>
+          ) : null}
 
           <details className="form-extra">
             <summary>会话预算与超时</summary>
@@ -307,7 +409,12 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
           <div className="model-providers">
             {data.providers.map(item => {
               const changed = baseURLs[item.id]?.trim() !== item.baseURL
-              const configured = item.hasKey && !clearKeys.has(item.id) && !changed
+              const hasSavedKey = Boolean(item.hasSavedKey || item.keySource === 'saved')
+              const hasSessionKey = Boolean(item.hasSessionKey || item.keySource === 'session')
+              const configuredSaved = hasSavedKey && !clearKeys.has(item.id) && !changed
+              const configuredSession = hasSessionKey && !changed
+              const configuredEnv = item.keySource === 'environment' && !changed
+              const configured = configuredSaved || configuredSession || configuredEnv
               return (
                 <div className={`provider-card ${item.id === providerId ? 'active' : ''}`} key={item.id}>
                   <div className="provider-head">
@@ -316,7 +423,19 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                       <div>
                         <strong>{item.name}</strong>
                         <span className={`provider-status ${configured ? 'ready' : ''}`}>
-                          {keys[item.id]?.trim() ? '已填写，待保存' : clearKeys.has(item.id) ? '保存后清除' : configured ? <><Check size={12} /> {item.keySource === 'environment' ? '环境变量提供' : '已保存 Key'}</> : '尚未配置 Key'}
+                          {keys[item.id]?.trim()
+                            ? (effectiveKeyMode === 'session' ? '已填写 · 仅本次使用' : '已填写，待保存')
+                            : clearKeys.has(item.id)
+                              ? '保存后清除'
+                              : configuredSession && configuredSaved
+                                ? <><Check size={12} /> 仅本次使用（磁盘仍存旧 Key）</>
+                                : configuredSession
+                                  ? <><Check size={12} /> 仅本次使用（内存生效）</>
+                                  : configuredSaved
+                                    ? <><Check size={12} /> 已保存 Key</>
+                                    : configuredEnv
+                                      ? <><Check size={12} /> 环境变量提供</>
+                                      : '尚未配置 Key'}
                         </span>
                       </div>
                     </div>
@@ -335,12 +454,33 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                             setKeys(previous => ({ ...previous, [item.id]: value }))
                             if (value) setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })
                           }}
-                          placeholder={clearKeys.has(item.id) ? '保存后将清除已存 Key' : configured ? '已配置，留空保持不变' : '输入 API Key'}
+                          placeholder={
+                            clearKeys.has(item.id)
+                              ? '保存后将清除已存 Key'
+                              : configuredSession
+                                ? '本次运行已在内存生效，留空保持不变'
+                                : configured
+                                  ? '已配置，留空保持不变'
+                                  : effectiveKeyMode === 'session'
+                                    ? '输入临时 API Key（仅存内存）'
+                                    : '输入 API Key'
+                          }
                           autoComplete="off"
                           spellCheck={false}
                           disabled={busy || clearKeys.has(item.id)}
                         />
-                        {configured ? (
+                        {configuredSession ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<KeyRound size={14} />}
+                            disabled={busy || testing}
+                            onClick={() => { void clearSessionKeyNow(item) }}
+                          >
+                            清除本次 Key
+                          </Button>
+                        ) : null}
+                        {configuredSaved ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -352,7 +492,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
                               setKeys(previous => ({ ...previous, [item.id]: '' }))
                             }}
                           >
-                            清除
+                            {configuredSession ? '清除磁盘 Key' : '清除'}
                           </Button>
                         ) : clearKeys.has(item.id) ? (
                           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setClearKeys(previous => { const next = new Set(previous); next.delete(item.id); return next })}>撤销</Button>
@@ -396,7 +536,7 @@ export function ModelSettingsModal({ onClose }: { onClose: () => void }) {
               )
             })}
           </div>
-          <Alert kind="info">获取模型只读取供应商列表。保存后可测试所选模型的对话权限。更换地址会解除原密钥绑定。</Alert>
+          <Alert kind="info">获取模型只读取供应商列表。保存后可测试所选模型的对话权限。更换地址会解除原密钥（含本次临时密钥）绑定。</Alert>
         </div>
       )}
     </Modal>

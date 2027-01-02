@@ -477,12 +477,14 @@
     const [providerId, setProviderId] = useState('')
     const [modelId, setModelId] = useState('')
     const [keys, setKeys] = useState({})
+    const [sessionOnly, setSessionOnly] = useState(true)
 
     useEffect(() => {
       hostCall('/host/settings').then(result => {
         setData(result.model)
         setProviderId(result.model.default.provider)
         setModelId(result.model.default.model)
+        if (result.model.localAuthorized) setSessionOnly(true)
       }).catch(error => setErr(error.message))
     }, [])
 
@@ -497,15 +499,31 @@
     }
     const provider = data.providers.find(item => item.id === providerId) || data.providers[0] || { models: [] }
     const models = provider.models || []
+    const effectiveSessionOnly = Boolean(data.localAuthorized || sessionOnly)
 
     async function saveModel() {
       setSaving(true); setErr(''); setMessage('')
       try {
-        const providers = Object.entries(keys).filter(([, value]) => value && value.trim()).map(([id, value]) => ({ id, apiKey: value.trim() }))
+        const providers = Object.entries(keys).filter(([, value]) => value && value.trim()).map(([id, value]) => (
+          effectiveSessionOnly ? { id, sessionKey: value.trim() } : { id, apiKey: value.trim() }
+        ))
         const result = await hostCall('/host/settings/model', { providers, default: { provider: providerId, model: modelId } })
         setData(result.model)
         setKeys({})
-        setMessage('模型配置已保存')
+        setMessage(providers.length && effectiveSessionOnly ? '模型配置已保存（临时 Key 仅本次内存生效，重启失效）' : '模型配置已保存')
+      } catch (error) {
+        setErr(error.message)
+      } finally {
+        setSaving(false)
+      }
+    }
+    async function clearProviderKey(id, kind) {
+      setSaving(true); setErr(''); setMessage('')
+      try {
+        const patch = kind === 'session' ? { id, clearSessionKey: true } : { id, clearKey: true }
+        const result = await hostCall('/host/settings/model', { providers: [patch] })
+        setData(result.model)
+        setMessage(kind === 'session' ? '已清除本次临时 Key' : '已清除磁盘保存的 Key')
       } catch (error) {
         setErr(error.message)
       } finally {
@@ -527,6 +545,11 @@
       h('div', { className: 'modal', style: { width: '700px' } },
         h('h3', null, '设置'),
         h('div', { className: 'msg-role', style: { marginBottom: '8px' } }, '模型配置'),
+        h('div', { className: 'row', style: { marginBottom: '10px', alignItems: 'center', gap: '8px' } },
+          h('span', { style: { fontSize: '12px', opacity: 0.85 } }, '密钥生效方式：'),
+          h('button', { type: 'button', className: 'btn' + (effectiveSessionOnly ? ' btn-primary' : ''), disabled: saving, onClick: () => setSessionOnly(true) }, '仅本次使用（内存）'),
+          h('button', { type: 'button', className: 'btn' + (!effectiveSessionOnly ? ' btn-primary' : ''), disabled: saving || Boolean(data.localAuthorized), onClick: () => setSessionOnly(false) }, '保存到本机'),
+        ),
         h('div', { className: 'row' },
           h('label', { className: 'field' }, h('span', null, '默认供应商'),
             h('select', {
@@ -547,13 +570,19 @@
             ),
           ),
         ),
-        ...data.providers.map(item => h('label', { key: item.id, className: 'field' },
-          h('span', null, item.name + ' API Key' + (item.hasKey ? '（已配置，留空保持不变）' : '（未配置）')),
+        ...data.providers.map(item => h('div', { key: item.id, className: 'field' },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+            h('span', null, item.name + ' API Key' + (item.hasSessionKey ? '（仅本次使用 · 内存生效）' : item.hasSavedKey ? '（已保存 Key）' : item.keySource === 'environment' ? '（环境变量提供）' : '（未配置）')),
+            h('span', { style: { display: 'inline-flex', gap: '6px' } },
+              item.hasSessionKey ? h('button', { type: 'button', className: 'btn', disabled: saving, onClick: () => clearProviderKey(item.id, 'session') }, '清除本次 Key') : null,
+              item.hasSavedKey ? h('button', { type: 'button', className: 'btn', disabled: saving, onClick: () => clearProviderKey(item.id, 'saved') }, '清除已保存 Key') : null,
+            ),
+          ),
           h('input', {
             type: 'password',
             value: keys[item.id] || '',
             onChange: e => setKeys(prev => ({ ...prev, [item.id]: e.target.value })),
-            placeholder: item.hasKey ? '已保存，留空不修改' : '输入 API Key',
+            placeholder: item.hasKey ? '已配置，留空保持不变' : (effectiveSessionOnly ? '输入仅本次使用的临时 API Key' : '输入 API Key'),
             autoComplete: 'new-password',
           }),
         )),

@@ -278,6 +278,7 @@ export interface SandboxStatus {
   ok: boolean
   mode: 'local' | 'blocked'
   localAuthorized: boolean
+  savedCredentialsPresent?: boolean
   reason?: string
 }
 
@@ -286,14 +287,18 @@ export interface ProviderInfo {
   name: string
   baseURL: string
   apiKeyEnv?: string
-  keySource?: 'saved' | 'environment' | 'none'
+  keySource?: 'session' | 'saved' | 'environment' | 'none'
   hasKey: boolean
+  hasSavedKey?: boolean
+  hasSessionKey?: boolean
   models: Array<{ id: string; name: string }>
 }
 
 export interface ModelSettings {
   limits: { sessionTokens: number; workspaceTokens: number; timeoutSeconds: number }
   default: ModelSelection
+  localAuthorized?: boolean
+  savedCredentialsPresent?: boolean
   providers: ProviderInfo[]
 }
 

@@ -1,8 +1,8 @@
 # vanguard-ctf standalone host
 
-## 0.5.3 桌面版执行方式
+## 0.5.3 / 0.5.4 桌面版执行方式与临时密钥
 
-桌面和命令行宿主通过 [LocalExecution](local-execution.mjs) 校验本机授权，不再装载 [开发用 SandboxManager](sandbox.mjs)。设置要求 Docker、WSL 或强制隔离时，执行会被拒绝。授权后命令拥有当前用户权限，仅限可信题目。配置文件存在已保存的 API Key（含加密项）时不能授权本机执行，已授权时不能写入密钥。应用不会自行删除已有密钥。
+桌面和命令行宿主通过 [LocalExecution](local-execution.mjs) 校验本机授权，不再装载 [开发用 SandboxManager](sandbox.mjs)。设置要求 Docker、WSL 或强制隔离时，执行会被拒绝。授权后命令拥有当前用户权限，仅限可信题目。配置文件存在已保存的 API Key（含加密项）时不能授权本机执行，已授权时不能将密钥写入磁盘。应用不会自行删除或解密迁移已有磁盘密钥。「模型设置」新增「仅本次使用」临时密钥（只保存在主进程 [LocalLlm](llm.mjs) 私有内存中，绑定供应商与地址，不写入任何本地文件、日志或子进程环境，不回显前端，重启失效，可主动清除），可在不落盘的前提下兼容本机执行与第三方 OpenAI 兼容服务。
 
 [打包脚本](../scripts/stage-desktop.mjs) 单独复制 Python 环境，排除 Linux 镜像、沙盒管理器和测试目录。旧版安装和导入接口返回 HTTP 410。下文为原有架构及历史版本说明，涉及自动导入、启用 WSL 和容器执行的步骤不适用于本版。
 

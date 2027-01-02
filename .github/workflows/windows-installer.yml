@@ -3,7 +3,7 @@ name: Build and verify CUST CTF Windows installer
 "on":
   push:
     branches:
-      - checkpoints/v0.5.3
+      - checkpoints/v0.5.4
     paths:
       - "installer/**"
       - "scripts/**"
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   windows-installer:
-    name: Build CUST-CTF-Setup-0.5.3.exe and run installed E2E smoke
+    name: Build CUST-CTF-Setup-0.5.4.exe and run installed E2E smoke
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -80,7 +80,7 @@ jobs:
           Remove-Item -LiteralPath $oldSetup, $oldZip -Force -ErrorAction SilentlyContinue
           if (!(Test-Path -LiteralPath 'runtime\python\python.exe')) { throw 'runtime\python\python.exe missing' }
 
-      - name: Build portable folder and CUST-CTF-Setup-0.5.3.exe
+      - name: Build portable folder and CUST-CTF-Setup-0.5.4.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -98,7 +98,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.3.exe').Path
+            $setup = (Resolve-Path 'dist\CUST-CTF-Setup-0.5.4.exe').Path
             $pProc = Start-Process -FilePath $setup -ArgumentList @("/PREVIEW=$PWD\dist\installer-ui-preview.png") -Wait -PassThru
             if ($pProc.ExitCode -ne 0 -or !(Test-Path -LiteralPath 'dist\installer-ui-preview.png')) {
               throw "installer-ui-preview.png generation failed (exit $($pProc.ExitCode))"
@@ -143,8 +143,8 @@ jobs:
         with:
           name: cust-ctf-windows-installer
           path: |
-            dist/CUST-CTF-Setup-0.5.3.exe
-            dist/CUST-CTF-Setup-0.5.3.exe.sha256
+            dist/CUST-CTF-Setup-0.5.4.exe
+            dist/CUST-CTF-Setup-0.5.4.exe.sha256
             dist/installer-ui-preview.png
             dist/windows-installed-electron.png
           if-no-files-found: error

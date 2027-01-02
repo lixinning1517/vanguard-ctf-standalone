@@ -1,5 +1,6 @@
 import { ensureConfig, loadConfig, saveConfig } from './config.mjs'
 import { parseProviderBaseUrl } from './model-catalog.mjs'
+import { redactSensitiveText } from './redact.mjs'
 
 function fail(message, extra = {}) {
   return Object.assign(new Error(message), extra)
@@ -20,6 +21,8 @@ function textOf(content) {
 }
 
 export class LocalLlm {
+  #sessionKeys = new Map()
+
   constructor(home, vault) {
     this.vault = vault
     this.home = home
@@ -30,6 +33,12 @@ export class LocalLlm {
   reload() {
     this.config = loadConfig(this.home, this.vault)
     this.defaultSelection = { ...this.config.default }
+    for (const [id, entry] of [...this.#sessionKeys]) {
+      const current = this.provider(id)
+      if (!current || String(current.baseURL ?? '').trim() !== entry.baseURL) {
+        this.#sessionKeys.delete(id)
+      }
+    }
   }
 
   currentSelection() {
@@ -87,8 +96,53 @@ export class LocalLlm {
     return effective
   }
 
+  #boundSessionKey(provider) {
+    if (!provider || typeof provider.id !== 'string') return ''
+    const entry = this.#sessionKeys.get(provider.id)
+    if (!entry || !entry.apiKey) return ''
+    const baseURL = String(provider.baseURL ?? '').trim()
+    if (!baseURL || entry.baseURL !== baseURL) return ''
+    return entry.apiKey
+  }
+
+  setSessionKey(providerId, baseURL, apiKey) {
+    const id = String(providerId ?? '').trim()
+    const address = String(baseURL ?? '').trim()
+    const key = String(apiKey ?? '').trim()
+    if (!id || !address || !key) {
+      throw fail('仅本次使用的临时 Key 必须绑定供应商与完整的 Base URL', { code: 'INVALID_SESSION_KEY' })
+    }
+    parseProviderBaseUrl(address)
+    if (!this.provider(id)) throw fail(`未知供应商：${id}`, { code: 'UNKNOWN_PROVIDER' })
+    this.#sessionKeys.set(id, { baseURL: address, apiKey: key })
+  }
+
+  clearSessionKey(providerId) {
+    return this.#sessionKeys.delete(String(providerId ?? '').trim())
+  }
+
+  clearAllSessionKeys() {
+    this.#sessionKeys.clear()
+  }
+
+  hasSessionKey(provider) {
+    return Boolean(this.#boundSessionKey(provider))
+  }
+
+  keySource(provider) {
+    if (this.hasSessionKey(provider)) return 'session'
+    if (String(provider?.apiKey || '').trim()) return 'saved'
+    if (String(provider?.apiKeyEnv ? process.env[provider.apiKeyEnv] || '' : '').trim()) return 'environment'
+    return 'none'
+  }
+
   apiKey(provider) {
-    return String(provider.apiKey || (provider.apiKeyEnv ? process.env[provider.apiKeyEnv] : '') || '').trim()
+    return String(
+      this.#boundSessionKey(provider)
+      || provider?.apiKey
+      || (provider?.apiKeyEnv ? process.env[provider.apiKeyEnv] : '')
+      || '',
+    ).trim()
   }
 
   async prepareCall(selection, signal) {
@@ -142,6 +196,11 @@ export class LocalLlm {
     if (effort) body.reasoning_effort = effort
     if (options.extraBody && typeof options.extraBody === 'object') Object.assign(body, options.extraBody)
 
+    const scrubSecret = value => {
+      const raw = String(value ?? '')
+      return redactSensitiveText(apiKey ? raw.replaceAll(apiKey, '<redacted>') : raw)
+    }
+
     let response
     try {
       response = await fetch(endpoint, {
@@ -159,7 +218,7 @@ export class LocalLlm {
         yield { type: 'finish', reason: { kind: 'aborted' } }
         return
       }
-      throw fail(`连接模型服务失败：${error?.message ?? error}`, { code: 'NETWORK_ERROR' })
+      throw fail(`连接模型服务失败：${scrubSecret(error?.message ?? error)}`, { code: 'NETWORK_ERROR' })
     }
     if (!response.ok) {
       let detail = ''
@@ -172,7 +231,8 @@ export class LocalLlm {
           detail = text
         }
       } catch { /* ignore */ }
-      throw fail(`模型服务返回 HTTP ${response.status}${detail ? '：' + String(detail).slice(0, 400) : ''}`, {
+      const cleanDetail = detail ? scrubSecret(detail).slice(0, 400) : ''
+      throw fail(`模型服务返回 HTTP ${response.status}${cleanDetail ? '：' + cleanDetail : ''}`, {
         status: response.status,
         code: `HTTP_${response.status}`,
       })
@@ -228,7 +288,7 @@ export class LocalLlm {
           let json
           try { json = JSON.parse(payload) } catch { continue }
           if (json?.error) {
-            throw fail(json.error.message || '模型返回错误', { code: json.error.code || 'MODEL_ERROR' })
+            throw fail(scrubSecret(json.error.message || '模型返回错误'), { code: json.error.code || 'MODEL_ERROR' })
           }
           if (json?.usage) yield { type: 'usage', usage: json.usage }
           const choice = json?.choices?.[0]
